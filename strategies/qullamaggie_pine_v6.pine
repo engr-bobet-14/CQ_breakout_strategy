@@ -1,0 +1,241 @@
+//@version=6
+strategy(
+     "Christian Qullamaggie Strategy", 
+     overlay=true, 
+     default_qty_type=strategy.percent_of_equity, 
+     default_qty_value=10,
+     initial_capital=100000,
+     currency=currency.USD
+)
+
+// ============================================
+// PARAMETERS
+// ============================================
+
+groupEMA = "EMA Settings"
+emaFast = input.int(10, "Fast EMA", minval=1, group=groupEMA)
+emaMid = input.int(20, "Mid EMA", minval=1, group=groupEMA)
+emaSlow = input.int(50, "Slow EMA", minval=1, group=groupEMA)
+
+groupBreakout = "Classic Breakout"
+enableBreakout = input.bool(true, "Enable Classic Breakout", group=groupBreakout)
+priorSurgeMin = input.float(0.10, "Prior Surge Min %", minval=0, maxval=1, step=0.01, group=groupBreakout) / 100
+priorSurgeMax = input.float(1.50, "Prior Surge Max %", minval=0, maxval=3, step=0.05, group=groupBreakout) / 100
+consolidationDays = input.int(5, "Min Consolidation Days", minval=1, group=groupBreakout)
+rvolThreshold = input.float(1.5, "RVOL Threshold", minval=1, step=0.1, group=groupBreakout)
+emaFanRequired = input.bool(false, "Require EMA Fan-Out", group=groupBreakout)
+
+groupPullback = "Trend Pullback"
+enablePullback = input.bool(true, "Enable Trend Pullback", group=groupPullback)
+pullbackEmaPeriod = input.int(20, "Pullback EMA Period", group=groupPullback)
+maxPullbackPct = input.float(0.08, "Max Pullback %", minval=0, maxval=0.2, step=0.01, group=groupPullback) / 100
+
+groupVolume = "Volume Surge"
+enableVolume = input.bool(true, "Enable Volume Surge", group=groupVolume)
+volumeRvolThreshold = input.float(2.0, "Volume RVOL Threshold", minval=1, step=0.1, group=groupVolume)
+minMomentumPct = input.float(0.03, "Min Momentum %", minval=0, maxval=0.1, step=0.01, group=groupVolume) / 100
+
+groupMomentum = "Momentum Continuation"
+enableMomentum = input.bool(true, "Enable Momentum Continuation", group=groupMomentum)
+minTrendPct = input.float(0.05, "Min Trend % (10d)", minval=0, maxval=0.2, step=0.01, group=groupMomentum) / 100
+
+groupRisk = "Risk Management"
+stopAtrMult = input.float(2.0, "Stop Loss ATR Multiplier", minval=0.5, step=0.1, group=groupRisk)
+useTrailingStop = input.bool(true, "Use Trailing Stop", group=groupRisk)
+trailOffset = input.float(2.0, "Trailing Stop ATR Offset", minval=0.5, step=0.1, group=groupRisk)
+
+// ============================================
+// CALCULATIONS
+// ============================================
+
+// EMAs
+emaFastVal = ta.ema(close, emaFast)
+emaMidVal = ta.ema(close, emaMid)
+emaSlowVal = ta.ema(close, emaSlow)
+
+// ATR for stops
+atrVal = ta.atr(14)
+
+// Volume calculations
+volumeAvg = ta.sma(volume, 20)
+rvol = volume / volumeAvg
+
+// Prior surge (63 bars ~ 3 months)
+lookback = 63
+priorSurge = (close - close[lookback]) / close[lookback]
+
+// Consolidation detection
+atrMA = ta.sma(atrVal, 20)
+tightAtr = atrVal < atrMA * 0.8
+
+// Count consolidation days
+var int consolCount = 0
+consolCount := tightAtr ? consolCount + 1 : 0
+
+// 20-day high for breakout
+breakoutHigh = ta.highest(high, 20)[1]
+
+// Price momentum
+momentum5d = ta.change(close, 5) / close[5]
+momentum10d = ta.change(close, 10) / close[10]
+
+// Range metrics
+rangePct = (high - low) / close
+adrPct = ta.sma(high - low, 20) / close
+
+// EMA fan-out
+emaFanOut = (emaFastVal > emaMidVal) and (emaMidVal > emaSlowVal)
+
+// ============================================
+// SIGNAL DETECTION
+// ============================================
+
+// Classic Breakout Signal
+breakoutSignal = false
+if enableBreakout
+    priorSurgeValid = priorSurge >= priorSurgeMin and priorSurge <= priorSurgeMax
+    consolidationValid = consolCount >= consolidationDays
+    breakout = close > breakoutHigh
+    volumeOk = rvol > rvolThreshold
+    emaOk = emaFanRequired ? emaFanOut : true
+    
+    breakoutSignal := breakout and priorSurgeValid and consolidationValid and volumeOk and emaOk
+
+// Trend Pullback Signal
+pullbackSignal = false
+if enablePullback
+    pullbackLevel = close * (1 - maxPullbackPct)
+    atPullback = (low <= ta.ema(close, pullbackEmaPeriod)) and (close > pullbackLevel)
+    uptrend = close > emaSlowVal
+    volumeConfirmation = rvol > rvolThreshold
+    recovering = close > open
+    
+    pullbackSignal := atPullback and uptrend and volumeConfirmation and recovering
+
+// Volume Surge Signal
+volumeSignal = false
+if enableVolume
+    volumeSpike = rvol > volumeRvolThreshold
+    momentumOk = momentum5d > minMomentumPct
+    aboveMa20 = close > emaMidVal
+    strongClose = close > open
+    
+    volumeSignal := volumeSpike and momentumOk and aboveMa20 and strongClose
+
+// Momentum Continuation Signal
+momentumSignal = false
+if enableMomentum
+    strongMomentum = momentum10d > minTrendPct
+    tightRange = rangePct < adrPct * 0.5
+    resumption = close > ta.highest(high, 5)[1]
+    volumeReturning = rvol > 1.0
+    uptrend = close > emaSlowVal
+    
+    momentumSignal := strongMomentum and tightRange and resumption and volumeReturning and uptrend
+
+// Combined entry signal
+longSignal = breakoutSignal or pullbackSignal or volumeSignal or momentumSignal
+
+// ============================================
+// PLOTTING
+// ============================================
+
+// EMAs
+plot(emaFastVal, "EMA Fast", color.blue, 2)
+plot(emaMidVal, "EMA Mid", color.orange, 2)
+plot(emaSlowVal, "EMA Slow", color.red, 2)
+
+// Volume bars
+plotbar(volume, title="Volume", color=rvol > rvolThreshold ? color.green : color.gray, transp=30)
+
+// RVOL indicator
+plot(rvol, "RVOL", color.purple, 2, offset=-1)
+hline(rvolThreshold, "RVOL Threshold", color.yellow, line.style_dashed)
+
+// Prior surge
+plot(priorSurge * 100, "Prior Surge %", color.teal, 2, offset=-1)
+
+// Consolidation counter
+plot(consolCount, "Consolidation Days", color.maroon, 2, offset=-1)
+
+// ============================================
+// SIGNAL LABELS
+// ============================================
+
+var label breakoutLabel = na
+var label pullbackLabel = na
+var label volumeLabel = na
+var label momentumLabel = na
+
+if breakoutSignal
+    breakoutLabel := label.new(bar_index, low, "BREAKOUT\nSurge: " + str.format("{0.1f}", priorSurge * 100) + "%", 
+         style=label.style_label_up, color=color.green, textcolor=color.white, size=size.small)
+
+if pullbackSignal
+    pullbackLabel := label.new(bar_index, low, "PULLBACK", 
+         style=label.style_label_up, color=color.blue, textcolor=color.white, size=size.small)
+
+if volumeSignal
+    volumeLabel := label.new(bar_index, low, "VOLUME\nRVOL: " + str.format("{0.1f}", rvol), 
+         style=label.style_label_up, color=color.purple, textcolor=color.white, size=size.small)
+
+if momentumSignal
+    momentumLabel := label.new(bar_index, low, "MOMENTUM", 
+         style=label.style_label_up, color=color.orange, textcolor=color.white, size=size.small)
+
+// ============================================
+// EXECUTION
+// ============================================
+
+// Entry
+if (longSignal and not longSignal[1])
+    stopLoss = close - (atrVal * stopAtrMult)
+    strategy.entry("Long", strategy.long, stop=stopLoss)
+
+// Exit on opposite signal or trailing stop
+if strategy.position_size > 0
+    // Trailing stop
+    if useTrailingStop
+        trailPrice = close - (atrVal * trailOffset)
+        strategy.exit("Trailing Exit", "Long", stop=trailPrice)
+    
+    // Exit on opposite signal
+    if breakoutSignal[1] or pullbackSignal[1] or volumeSignal[1] or momentumSignal[1]
+        strategy.close("Long")
+
+// ============================================
+// SUMMARY TABLE
+// ============================================
+
+var table summaryTable = table.new(position.bottom_right, 6, 2, frame=true, frame_width=1)
+
+if barstate.islast
+    table.cell(summaryTable, 0, 0, "Signal", bgcolor=color.gray)
+    table.cell(summaryTable, 1, 0, "Active", bgcolor=color.gray)
+    table.cell(summaryTable, 2, 0, "Value", bgcolor=color.gray)
+    
+    table.cell(summaryTable, 0, 1, "Breakout")
+    table.cell(summaryTable, 1, 1, enableBreakout ? "ON" : "OFF", bgcolor=enableBreakout ? color.green : color.red)
+    table.cell(summaryTable, 2, 1, breakoutSignal ? "ACTIVE" : "-", bgcolor=breakoutSignal ? color.green : na)
+    
+    table.cell(summaryTable, 0, 2, "Pullback")
+    table.cell(summaryTable, 1, 2, enablePullback ? "ON" : "OFF", bgcolor=enablePullback ? color.green : color.red)
+    table.cell(summaryTable, 2, 2, pullbackSignal ? "ACTIVE" : "-", bgcolor=pullbackSignal ? color.blue : na)
+    
+    table.cell(summaryTable, 0, 3, "Volume")
+    table.cell(summaryTable, 1, 3, enableVolume ? "ON" : "OFF", bgcolor=enableVolume ? color.green : color.red)
+    table.cell(summaryTable, 2, 3, volumeSignal ? "ACTIVE" : "-", bgcolor=volumeSignal ? color.purple : na)
+    
+    table.cell(summaryTable, 0, 4, "Momentum")
+    table.cell(summaryTable, 1, 4, enableMomentum ? "ON" : "OFF", bgcolor=enableMomentum ? color.green : color.red)
+    table.cell(summaryTable, 2, 4, momentumSignal ? "ACTIVE" : "-", bgcolor=momentumSignal ? color.orange : na)
+
+// ============================================
+// ALERTS
+// ============================================
+
+alertcondition(breakoutSignal, title="Breakout Alert", message="Christian Qullamaggie: Classic Breakout detected on {{ticker}}")
+alertcondition(pullbackSignal, title="Pullback Alert", message="Christian Qullamaggie: Trend Pullback detected on {{ticker}}")
+alertcondition(volumeSignal, title="Volume Alert", message="Christian Qullamaggie: Volume Surge detected on {{ticker}}")
+alertcondition(momentumSignal, title="Momentum Alert", message="Christian Qullamaggie: Momentum Continuation detected on {{ticker}}")
+alertcondition(longSignal, title="Any Long Signal", message="Christian Qullamaggie: Long signal on {{ticker}}")

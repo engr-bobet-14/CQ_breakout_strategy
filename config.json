@@ -1,0 +1,141 @@
+{
+  "version": "1.4",
+  "last_updated": "2026-02-28",
+  
+  "backtest": {
+    "initial_capital": 100000,
+    "start_date": "2024-01-01",
+    "end_date": "2026-02-28",
+    "timeframes": ["1D", "4H"]
+  },
+  
+  "assets": {
+    "Growth_ETFs": ["QQQ", "VGT", "IYW"],
+    "Small_Cap_ETFs": ["IWM", "VB"],
+    "Semiconductors": ["SMH", "SOXX"],
+    "Energy_ETFs": ["XLE", "OIH"],
+    "Biotech_ETFs": ["XBI", "IBB"],
+    "Defense_ETFs": ["ITA", "XAR"],
+    "Space_ETFs": ["UFO", "SPCE"],
+    "Tech_ETFs": ["XLK", "IYW"],
+    "Healthcare_ETFs": ["XLV", "IBB"]
+  },
+  
+  "strategies": {
+    "breakout": {
+      "prior_surge_min_pct": 0.10,
+      "prior_surge_max_pct": 1.50,
+      "prior_surge_lookback_days": 63,
+      "consolidation_min_days": 5,
+      "consolidation_max_days": 42,
+      "ema_fast": 10,
+      "ema_mid": 20,
+      "ema_slow": 50,
+      "volume_avg_period": 20,
+      "rvol_threshold": 1.2,
+      "ema_fan_required": false,
+      "use_4h_data": true
+    },
+    "momentum_continuation": {
+      "enabled": true,
+      "trend_ema_period": 50,
+      "pullback_ema": 20,
+      "min_trend_pct": 0.05,
+      "rvol_threshold": 1.5
+    },
+    "trend_pullback": {
+      "enabled": true,
+      "ema_period": 20,
+      "max_pullback_pct": 0.08,
+      "rvol_threshold": 1.2
+    },
+    "volume_surge": {
+      "enabled": true,
+      "rvol_threshold": 2.0,
+      "price_momentum_days": 5,
+      "min_momentum_pct": 0.03
+    },
+    "ep": {
+      "min_gap_pct": 0.05,
+      "rvol_threshold": 3.0,
+      "orb_period_minutes": 30,
+      "consolidation_lookback": 126
+    }
+  },
+  
+  "exit": {
+    "scale_out_enabled": true,
+    "scale_out_days": 3,
+    "scale_out_pct": 0.50,
+    "scale_out_2_days": 5,
+    "scale_out_2_pct": 0.25,
+    "trail_ema_fast": 10,
+    "trail_ema_mid": 20,
+    "stop_atr_multiplier": 2.0,
+    "time_based_exit_days": 20,
+    "profit_target_pct": 0.15
+  },
+  
+  "position_sizing": {
+    "max_position_pct": 0.25,
+    "max_risk_per_trade": 0.015,
+    "scale_in_enabled": true,
+    "scale_in_pullback_pct": 0.05,
+    "scale_in_pct": 0.25,
+    "max_positions": 4
+  },
+  
+  "risk": {
+    "max_position_pct": 0.25,
+    "max_risk_per_trade": 0.015,
+    "stop_atr_multiplier": 2.0,
+    "circuit_breaker_losses": 4,
+    "max_drawdown_limit": 0.20,
+    "enforce_balance_check": true,
+    "enforce_sellable_units": true
+  },
+  
+  "transaction_costs": {
+    "commission_pct": 0.001,
+    "slippage_pct": 0.0002,
+    "spread_pct": 0.0001,
+    "fill_reliability": 0.95
+  },
+  
+  "data": {
+    "pool_path": "D:\\Data",
+    "staleness_days": 30,
+    "sources": ["yahoo"],
+    "api_keys": {
+      "alpha_vantage": "",
+      "polygon": ""
+    }
+  },
+  
+  "integrity": {
+    "use_close_prices": true,
+    "signal_before_entry": true,
+    "log_all_executions": true,
+    "report_losing_streaks": true
+  },
+  
+  "optimization": {
+    "enabled": false,
+    "param_grid": {
+      "ma_periods": [10, 15, 20, 30, 50],
+      "stop_loss_pcts": [0.02, 0.03, 0.05, 0.07, 0.10],
+      "timeframes": ["1H", "4H", "1D"]
+    },
+    "criteria_weights": {
+      "net_return": 0.40,
+      "sharpe_ratio": 0.30,
+      "max_drawdown": 0.20,
+      "win_rate": 0.10
+    },
+    "validation": {
+      "in_sample_pct": 0.70,
+      "min_trades": 20,
+      "walk_forward": true
+    }
+  }
+}

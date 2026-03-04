@@ -1,0 +1,457 @@
+// =============================================================================
+// QULLAMAGGIE BREAKOUT STRATEGY - PINE SCRIPT V6
+// =============================================================================
+// Strategy: Enhanced Breakout Strategy for ETFs
+// Version: 6.0
+// Last Updated: 2026-02-28
+// Author: Christian Qullamaggie Algorithm
+//
+// DESCRIPTION:
+// This strategy identifies multiple types of opportunities:
+// 1. Classic Breakout - surge + consolidation + breakout
+// 2. Trend Pullback - enter on pullbacks to EMA in strong uptrend
+// 3. Volume Surge - enter on volume spike with price momentum
+// 4. Momentum Continuation - enter after brief pause in strong trend
+//
+// TIMEFRAME: Daily (D) - optimized for ETFs
+// TARGET: >10% yearly yield based on backtesting
+//
+// =============================================================================
+
+//@version=6
+strategy(
+     "Qullamaggie Breakout Strategy",
+     overlay = true,
+     default_qty_type = strategy.percent_of_equity,
+     default_qty_value = 20,
+     max_pairs = 4,
+     commission_type = strategy.commission.percent,
+     commission_value = 0.1,
+     slippage = 1,
+     default_qty_value = 25,
+     initial_capital = 100000,
+     currency = currency.USD
+)
+
+// =============================================================================
+// INPUT PARAMETERS - USER CONFIGURATION
+// =============================================================================
+
+// --- EMA Settings ---
+emaGroup = "EMA Settings"
+i_emaFast = input.int(10, "Fast EMA Period", minval = 5, maxval = 50, group = emaGroup)
+i_emaMid = input.int(20, "Mid EMA Period", minval = 10, maxval = 100, group = emaGroup)
+i_emaSlow = input.int(50, "Slow EMA Period", minval = 20, maxval = 200, group = emaGroup)
+
+// --- ATR Settings ---
+atrGroup = "ATR & Stop Loss"
+i_atrPeriod = input.int(14, "ATR Period", minval = 5, maxval = 50, group = atrGroup)
+i_atrStopMult = input.float(2.0, "ATR Stop Multiplier", minval = 1.0, maxval = 5.0, step = 0.1, group = atrGroup)
+
+// --- Volume Settings ---
+volumeGroup = "Volume Settings"
+i_rvolThreshold = input.float(1.2, "Min RVOL for Entry", minval = 0.5, maxval = 3.0, step = 0.1, group = volumeGroup)
+i_rvolThresholdHigh = input.float(2.0, "RVOL for Volume Surge", minval = 1.0, maxval = 5.0, step = 0.1, group = volumeGroup)
+i_volAvgPeriod = input.int(20, "Volume Average Period", minval = 10, maxval = 50, group = volumeGroup)
+
+// --- Prior Surge Settings ---
+surgeGroup = "Prior Surge Settings"
+i_priorSurgeLookback = input.int(63, "Prior Surge Lookback (days)", minval = 20, maxval = 126, group = surgeGroup)
+i_priorSurgeMin = input.float(10, "Min Prior Surge %", minval = 5, maxval = 50, step = 1, group = surgeGroup)
+i_priorSurgeMax = input.float(150, "Max Prior Surge %", minval = 50, maxval = 300, step = 10, group = surgeGroup)
+
+// --- Consolidation Settings ---
+consolGroup = "Consolidation Settings"
+i_consolidationDays = input.int(5, "Min Consolidation Days", minval = 3, maxval = 21, group = consolGroup)
+
+// --- Pullback Settings ---
+pullbackGroup = "Trend Pullback Settings"
+i_pullbackEnabled = input.bool(true, "Enable Trend Pullback", group = pullbackGroup)
+i_maxPullbackPct = input.float(8, "Max Pullback %", minval = 3, maxval = 15, step = 1, group = pullbackGroup)
+
+// --- Momentum Settings ---
+momentumGroup = "Momentum Continuation Settings"
+i_momentumEnabled = input.bool(true, "Enable Momentum Continuation", group = momentumGroup)
+i_minMomentumPct = input.float(5, "Min Momentum % (10 days)", minval = 3, maxval = 20, step = 1, group = momentumGroup)
+
+// --- Exit Settings ---
+exitGroup = "Exit Settings"
+i_scaleOutDay1 = input.int(3, "Scale Out Day 1", minval = 1, maxval = 10, group = exitGroup)
+i_scaleOutPct1 = input.float(50, "Scale Out % (Day 1)", minval = 25, maxval = 75, step = 5, group = exitGroup)
+i_scaleOutDay2 = input.int(5, "Scale Out Day 2", minval = 3, maxval = 15, group = exitGroup)
+i_scaleOutPct2 = input.float(25, "Scale Out % (Day 2)", minval = 10, maxval = 50, step = 5, group = exitGroup)
+i_timeExitDays = input.int(20, "Time-Based Exit (Days)", minval = 10, maxval = 30, group = exitGroup)
+
+// --- Position Settings ---
+positionGroup = "Position Settings"
+i_maxPositions = input.int(4, "Max Open Positions", minval = 1, maxval = 8, group = positionGroup)
+i_maxRiskPerTrade = input.float(1.5, "Max Risk per Trade %", minval = 0.5, maxval = 3.0, step = 0.25, group = positionGroup)
+
+// --- Signal Selection ---
+signalGroup = "Signal Types"
+i_useClassicBreakout = input.bool(true, "Classic Breakout", group = signalGroup)
+i_useTrendPullback = input.bool(true, "Trend Pullback", group = signalGroup)
+i_useVolumeSurge = input.bool(true, "Volume Surge", group = signalGroup)
+i_useMomentum = input.bool(true, "Momentum Continuation", group = signalGroup)
+
+// --- Lookback Period for Higher Timeframe ---
+htfGroup = "Higher Timeframe"
+i_useHTF = input.bool(false, "Use Higher Timeframe Filter", group = htfGroup)
+i_htfTicker = input.symbol("", "Higher Timeframe Symbol (e.g., SPY)", group = htfGroup)
+
+// =============================================================================
+// INDICATOR CALCULATIONS
+// =============================================================================
+
+// EMAs
+emaFast = ta.ema(close, i_emaFast)
+emaMid = ta.ema(close, i_emaMid)
+emaSlow = ta.ema(close, i_emaSlow)
+
+// ATR
+atrValue = ta.atr(i_atrPeriod)
+
+// Volume
+avgVolume = ta.sma(volume, i_volAvgPeriod)
+rvol = volume / avgVolume
+
+// Prior Surge Calculation
+priorSurge = (close - close[i_priorSurgeLookback]) / close[i_priorSurgeLookback] * 100
+
+// EMA Fan Out (Bullish Alignment)
+emaFanOut = (emaFast > emaMid) and (emaMid > emaSlow)
+
+// Price Momentum
+momentum5d = ta.change(close, 5) / close[5] * 100
+momentum10d = ta.change(close, 10) / close[10] * 100
+
+// Trend Direction
+inUptrend = close > emaSlow
+aboveEma20 = close > emaMid
+aboveEma50 = close > emaSlow
+
+// Consolidation Detection (ATR Contracted)
+atrMA = ta.sma(atrValue, 20)
+isConsolidating = atrValue < atrMA * 0.8
+
+// 20-Day High
+high20 = ta.highest(high, 20)
+
+// =============================================================================
+// SIGNAL 1: CLASSIC BREAKOUT
+// =============================================================================
+
+classicBreakoutSignal = false
+
+if i_useClassicBreakout
+    // Price breaks 20-day high with volume and prior surge
+    breakoutPrice = high20[1]
+    breakoutCondition = (close > breakoutPrice) and (close > open)
+    volumeCondition = rvol > i_rvolThreshold
+    surgeCondition = (priorSurge >= i_priorSurgeMin) and (priorSurge <= i_priorSurgeMax)
+    trendCondition = emaFanOut // EMA fan-out (optional but preferred)
+    
+    // Check for breakout in last N bars
+    breakoutBars = 0
+    for i = 1 to i_consolidationDays
+        if isConsolidating[i]
+            breakoutBars += 1
+    
+    consolidationCondition = breakoutBars >= 1
+    
+    classicBreakoutSignal := breakoutCondition and volumeCondition and surgeCondition and consolidationCondition
+
+// =============================================================================
+// SIGNAL 2: TREND PULLBACK
+// =============================================================================
+
+trendPullbackSignal = false
+
+if i_useTrendPullback and i_pullbackEnabled
+    // Pullback to EMA20 in strong uptrend
+    pullbackLevel = emaMid * (1 - i_maxPullbackPct / 100)
+    atPullback = (low <= emaMid) and (close > pullbackLevel)
+    uptrendConfirmed = inUptrend
+    volumeOK = rvol > i_rvolThreshold
+    recovering = close > open
+    
+    trendPullbackSignal := atPullback and uptrendConfirmed and volumeOK and recovering
+
+// =============================================================================
+// SIGNAL 3: VOLUME SURGE
+// =============================================================================
+
+volumeSurgeSignal = false
+
+if i_useVolumeSurge
+    // Volume spikes with positive momentum
+    volumeSpike = rvol > i_rvolThresholdHigh
+    positiveMomentum = momentum5d > 3
+    aboveMA20 = close > emaMid
+    strongClose = close > open
+    
+    volumeSurgeSignal := volumeSpike and positiveMomentum and aboveMA20 and strongClose
+
+// =============================================================================
+// SIGNAL 4: MOMENTUM CONTINUATION
+// =============================================================================
+
+momentumContinuationSignal = false
+
+if i_useMomentum and i_momentumEnabled
+    // Brief consolidation then continuation
+    strongMomentum = momentum10d > i_minMomentumPct
+    
+    // Tight range (consolidation)
+    stdDev5 = ta.stdev(close, 5)
+    stdDev20 = ta.stdev(close, 20)
+    tightRange = stdDev5 < stdDev20 * 0.5
+    
+    // Resumption: breaks recent high
+    resumption = close > ta.highest(high, 5)[1]
+    
+    // Uptrend confirmed
+    uptrend = inUptrend
+    
+    // Volume returning
+    volReturning = rvol > 1.0
+    
+    momentumContinuationSignal := strongMomentum and tightRange and resumption and uptrend and volReturning
+
+// =============================================================================
+// COMBINED BUY SIGNAL
+// =============================================================================
+
+buySignal = classicBreakoutSignal or trendPullbackSignal or volumeSurgeSignal or momentumContinuationSignal
+
+// Higher Timeframe Filter (Optional)
+htfFilter = true
+if i_useHTF
+    htfClose = request.security(i_htfTicker, "D", close)
+    htfEma50 = request.security(i_htfTicker, "D", ta.ema(close, 50))
+    htfFilter := htfClose > htfEma50
+
+// Final Buy Signal
+finalBuySignal = buySignal and htfFilter
+
+// =============================================================================
+// STOP LOSS CALCULATION
+// =============================================================================
+
+stopDistance = atrValue * i_atrStopMult
+stopLossPrice = close - stopDistance
+
+// =============================================================================
+// EXIT CONDITIONS
+// =============================================================================
+
+// Days since entry
+barsSinceEntry = ta.barssince(strategy.opentrades.entry_id(0)) + 1
+
+// Scale Out Conditions
+scaleOut1Condition = (barsSinceEntry >= i_scaleOutDay1) and (close > strategy.opentrades.entry_price(0)) and (strategy.opentrades.size(0) > 0)
+scaleOut2Condition = (barsSinceEntry >= i_scaleOutDay2) and (close > strategy.opentrades.entry_price(0)) and (strategy.opentrades.size(0) > 0)
+
+// Stop Loss Hit
+stopHit = (close < stopLossPrice) and (strategy.opentrades.size(0) > 0)
+
+// EMA Exit (after scale out)
+emaExitCondition = false
+if strategy.opentrades.size(0) > 0
+    // After first scale out, use EMA10 exit
+    emaExitCondition := (close < emaFast) and (barsSinceEntry > i_scaleOutDay1)
+
+// Final EMA Exit
+finalEmaExit = (close < emaMid) and (strategy.opentrades.size(0) > 0)
+
+// Time-Based Exit
+timeExitCondition = (barsSinceEntry >= i_timeExitDays) and (strategy.opentrades.size(0) > 0)
+
+// =============================================================================
+// TRADING LOGIC
+// =============================================================================
+
+// Entry
+if finalBuySignal and (strategy.opentrades < i_maxPositions)
+    // Calculate position size based on risk
+    riskAmount = strategy.equity * i_maxRiskPerTrade / 100
+    shares = math.floor(riskAmount / stopDistance)
+    shares := math.min(shares, math.floor(strategy.equity * 25 / 100 / close)) // Max 25% position
+    
+    if shares > 0
+        strategy.entry("Breakout", strategy.long, qty = shares, 
+             stop = stopLossPrice,
+             comment = "BUY: " + 
+             (classicBreakoutSignal ? "Breakout" : 
+              trendPullbackSignal ? "Pullback" : 
+              volumeSurgeSignal ? "Volume" : "Momentum"))
+
+// Scale Out 1 (Day 3 - 50%)
+if scaleOut1Condition and not na(strategy.opentrades.entry_id(0))
+    // Track if already scaled
+    scaled1 = false
+    if strategy.closedtrades > 0
+        for i = strategy.closedtrades - 1 to 0
+            if strategy.closedtrades.entry_id(i) == strategy.opentrades.entry_id(0)
+                if strategy.closedtrades.comment(i) != "Scale1"
+                    scaled1 := true
+    
+    if scaled1
+        scale1Qty = math.floor(strategy.opentrades.size(0) * i_scaleOutPct1 / 100)
+        if scale1Qty > 0
+            strategy.exit("Scale1", qty = scale1Qty, 
+                 comment = "Scale1",
+                 alert_message = "Scale Out 1: " + str.tickerid)
+
+// Scale Out 2 (Day 5 - 25%)
+if scaleOut2Condition and not na(strategy.opentrades.entry_id(0))
+    scale2Qty = math.floor(strategy.opentrades.size(0) * i_scaleOutPct2 / 100)
+    if scale2Qty > 0
+        strategy.exit("Scale2", qty = scale2Qty,
+             comment = "Scale2",
+             alert_message = "Scale Out 2: " + str.tickerid)
+
+// Stop Loss Exit
+if stopHit
+    strategy.close("Breakout", comment = "STOP", 
+         alert_message = "Stop Hit: " + str.tickerid)
+
+// EMA Exit (after scale out)
+if emaExitCondition
+    strategy.close("Breakout", comment = "EMA Exit",
+         alert_message = "EMA Exit: " + str.tickerid)
+
+// Time-Based Exit
+if timeExitCondition
+    strategy.close("Breakout", comment = "Time Exit",
+         alert_message = "Time Exit: " + str.tickerid)
+
+// =============================================================================
+// PLOTTING - INDICATORS
+// =============================================================================
+
+// EMAs
+plot(emaFast, color = color.new(#2196F3, 0), title = "EMA 10", linewidth = 2)
+plot(emaMid, color = color.new(#FF9800, 0), title = "EMA 20", linewidth = 2)
+plot(emaSlow, color = color.new(#F44336, 0), title = "EMA 50", linewidth = 2)
+
+// EMA Fan Out Background
+bgcolor(emaFanOut ? color.new(color.green, 90) : na, title = "EMA Fan Out")
+
+// 20-Day High
+plot(high20, color = color.new(color.purple, 50), title = "20-Day High", linewidth = 1, style = plot.style_line)
+
+// Stop Loss Line
+plot(stopLossPrice, color = color.new(color.red, 70), title = "Stop Loss", 
+     linewidth = 1, style = plot.style_line, offset = 1)
+
+// Consolidation Indicator
+plotshape(isConsolidating, title = "Consolidating", 
+     location = location.bottom, color = color.new(color.yellow, 50), 
+     style = shape.circle, size = size.tiny)
+
+// =============================================================================
+// PLOTTING - BUY SIGNALS
+// =============================================================================
+
+// Classic Breakout
+plotshape(classicBreakoutSignal, title = "Classic Breakout", 
+     location = location.belowbar, color = color.new(#00FF00, 0), 
+     style = shape.triangleup, size = size.small, text = "BO")
+
+// Trend Pullback
+plotshape(trendPullbackSignal, title = "Trend Pullback", 
+     location = location.belowbar, color = color.new(#4CAF50, 0), 
+     style = shape.triangleup, size = size.small, text = "PB")
+
+// Volume Surge
+plotshape(volumeSurgeSignal, title = "Volume Surge", 
+     location = location.belowbar, color = color.new(#8BC34A, 0), 
+     style = shape.triangleup, size = size.small, text = "VS")
+
+// Momentum
+plotshape(momentumContinuationSignal, title = "Momentum", 
+     location = location.belowbar, color = color.new(#CDDC39, 0), 
+     style = shape.triangleup, size = size.small, text = "MO")
+
+// =============================================================================
+// PLOTTING - INFO BOX
+// =============================================================================
+
+// Info Table
+var table infoTable = table.new(position.top_right, 2, 10, 
+     bgcolor = color.new(color.gray, 90), 
+     border_width = 1, 
+     border_color = color.gray)
+
+// Add rows to table
+if bar_index == 1
+    table.cell(infoTable, 0, 0, "Signal Types:", text_color = color.white, text_size = size.small)
+    table.cell(infoTable, 1, 0, "BO=Pullback=Volume=Momentum", text_color = color.lime, text_size = size.small)
+    table.cell(infoTable, 0, 1, "Positions:", text_color = color.white, text_size = size.small)
+    table.cell(infoTable, 1, 1, str.tostring(strategy.opentrades) + "/" + str.tostring(i_maxPositions), 
+         text_color = color.yellow, text_size = size.small)
+    table.cell(infoTable, 0, 2, "Equity:", text_color = color.white, text_size = size.small)
+    table.cell(infoTable, 1, 2, "$" + str.format("{0,number,#.##}", strategy.equity), 
+         text_color = color.lime, text_size = size.small)
+
+// Update table
+table.cell_set_text(infoTable, 1, 1, str.tostring(strategy.opentrades) + "/" + str.tostring(i_maxPositions))
+table.cell_set_text(infoTable, 1, 2, "$" + str.format("{0,number,#.##}", strategy.equity))
+
+// =============================================================================
+// ALERTS
+// =============================================================================
+
+// Buy Signal Alert
+alertcondition(finalBuySignal, title = "BUY Signal", 
+     message = "Qullamaggie: BUY {{ticker}} at {{close}} | RVOL: {{volume}} | EMA Fan: {{plot_1}}")
+
+// Scale Out Alert
+alertcondition(scaleOut1Condition, title = "Scale Out 1", 
+     message = "Qullamaggie: Scale Out 50% {{ticker}} at {{close}}")
+
+// Stop Hit Alert
+alertcondition(stopHit, title = "Stop Hit", 
+     message = "Qullamaggie: STOP HIT {{ticker}} at {{close}}")
+
+// EMA Exit Alert
+alertcondition(emaExitCondition, title = "EMA Exit", 
+     message = "Qullamaggie: EMA Exit {{ticker}} at {{close}}")
+
+// Time Exit Alert
+alertcondition(timeExitCondition, title = "Time Exit", 
+     message = "Qullamaggie: Time Exit {{ticker}} at {{close}}")
+
+// =============================================================================
+// PLOT SHAPES FOR ALERTS (Hidden)
+// =============================================================================
+
+plot(emaFanOut ? 1 : 0, title = "EMA Fan Out Plot", display = display.none)
+
+// =============================================================================
+// STRATEGY SUMMARY (End of Chart)
+// =============================================================================
+
+var string summary = ""
+
+if barstate.islastconfirmedhistory
+    summary := "Qullamaggie Breakout Strategy\n" +
+         "═══════════════════════════\n" +
+         "Signals: Classic Breakout, Trend Pullback, Volume Surge, Momentum\n" +
+         "EMA: " + str.tostring(i_emaFast) + "/" + str.tostring(i_emaMid) + "/" + str.tostring(i_emaSlow) + "\n" +
+         "Stop: " + str.tostring(i_atrStopMult) + "x ATR\n" +
+         "Scale: 50% Day " + str.tostring(i_scaleOutDay1) + ", 25% Day " + str.tostring(i_scaleOutDay2) + "\n" +
+         "Time Exit: Day " + str.tostring(i_timeExitDays) + "\n" +
+         "─────────────────────────────────\n" +
+         "Target: >10% Yearly Yield\n" +
+         "Based on ETF Backtesting"
+
+plot(barstate.islastconfirmedhistory ? 1 : 0, title = "Summary", 
+     text = summary, text_color = color.white, 
+     color = color.new(color.blue, 80), 
+     display = display.status_line + display.pane)
+
+// =============================================================================
+// END OF SCRIPT
+// =============================================================================
