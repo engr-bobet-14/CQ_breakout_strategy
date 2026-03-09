@@ -14,10 +14,10 @@ The Christian Qullamaggie Strategy is a sophisticated quantitative trading syste
 
 - **Enhanced Breakout Strategy** - Multi-signal approach with 4 distinct entry types
 - **Episodic Pivot (EP) Strategy** - Gap-up momentum trading with catalyst detection
-- **Grid Search Parameter Optimization** - Systematic parameter tuning for maximum yield
+- **Sklearn Grid Search Optimization** - Systematic parameter tuning with walk-forward validation
 - **Event-Driven Backtesting Engine** - Realistic trade simulation with risk management
 - **Comprehensive Risk Management** - Position sizing, stop-losses, and circuit breakers
-- **Honest Backtesting Standards** - Adherence to transparent, verifiable testing principles
+- **TradingView Integration** - Pine Script v6 for chart trading
 
 ---
 
@@ -26,12 +26,14 @@ The Christian Qullamaggie Strategy is a sophisticated quantitative trading syste
 Following the [Guiding Principles](Guiding_Principles.md) for honest backtesting:
 
 ```
-Christian_Qullamaggie_algo/
+Christian_Qullamaggie/
 ├── README.md                           # This file
-├── config.json                         # Configuration parameters
+├── config.py                           # Configuration parameters (Python)
+├── config.json                        # Configuration (JSON)
 ├── Guiding_Principles.md              # Backtesting standards document
 ├── main.py                             # Main entry point
 ├── requirements.txt                    # Python dependencies
+├── .env.example                        # Environment variables template
 │
 ├── backtest/                          # Core backtesting engine
 │   ├── __init__.py
@@ -39,7 +41,7 @@ Christian_Qullamaggie_algo/
 │   ├── performance.py                 # Performance metrics & reporting
 │   └── trade_log.py                   # Trade logging (CSV format)
 │
-├── data/                              # Data management (Section 3.6)
+├── data/                              # Data management
 │   ├── __init__.py
 │   └── data_fetcher.py                # Multi-source data fetching with caching
 │
@@ -53,14 +55,8 @@ Christian_Qullamaggie_algo/
 │   ├── __init__.py
 │   ├── breakout.py                    # Enhanced breakout strategy
 │   ├── episodic_pivot.py              # EP gap strategy
-│   ├── optimizer.py                   # Parameter optimization
 │   ├── sklearn_optimizer.py           # sklearn grid search optimizer
-│   ├── qullamaggie_pine_v6.pine       # TradingView Pine Script v6
-│   ├── xar_optimizer_simple.py        # XAR ETF optimizer
-│   ├── vong_voog_optimizer.py         # VONG/VOOG ETF optimizer
-│   ├── fast_grid_optimizer.py         # Vectorbt-based optimizer
-│   ├── grid_search_optimizer.py       # Advanced parallel optimizer
-│   └── xar_grid_optimizer.py           # XAR-specific grid search
+│   └── qullamaggie_pine_v6.pine       # TradingView Pine Script v6
 │
 ├── risk/                              # Risk management
 │   ├── __init__.py
@@ -68,13 +64,21 @@ Christian_Qullamaggie_algo/
 │   └── risk_manager.py                # Risk controls & circuit breakers
 │
 ├── output/                            # Generated results
-│   ├── reports/                       # Text reports (*.txt)
-│   ├── trades/                        # Trade logs (*.csv)
-│   ├── equity/                        # Equity curve data
-│   └── analysis/                      # Optimization results
+│   ├── backtest_results.txt           # Backtest output
+│   └── multi_asset_optimization_summary.csv
 │
-└── reports/                           # Historical reports
-    └── backtest_results.txt
+├── results/                           # Optimization results
+│   ├── xar_optimizer_summary_*.json   # XAR optimizer results
+│   └── xar_train_results_*.csv        # Training data
+│
+├── deploy/                            # Deployment files
+│   └── tradingview/
+│       └── qullamaggie_breakout_v6.pine  # Production Pine Script
+│
+└── docs/                              # Documentation
+    ├── Christian_Qullamaggie_En.pdf
+    ├── Christian_Qullamaggie_En.docx
+    └── Christian_Qullamaggie_CN.pdf
 ```
 
 ---
@@ -86,7 +90,7 @@ Christian_Qullamaggie_algo/
 1. **Clone the repository**:
 ```bash
 git clone <repository-url>
-cd Christian_Qullamaggie_algo
+cd Christian_Qullamaggie
 ```
 
 2. **Install dependencies**:
@@ -211,76 +215,19 @@ Captures explosive gap-up opportunities driven by unexpected catalysts:
 
 ## Grid Search Optimizers
 
-The system includes multiple parameter optimization tools for finding optimal strategy configurations:
+The system includes parameter optimization tools for finding optimal strategy configurations:
 
-### 1. XAR Optimizer Simple (`xar_optimizer_simple.py`)
-
-Sequential grid search optimizer specifically tuned for the XAR (SPDR S&P Aerospace & Defense) ETF.
-
-**Features**:
-- Optimized parameter grid for defense sector
-- Sharpe ratio optimization
-- Walk-forward validation
-- Top parameter set reporting
-
-**Usage**:
-```bash
-python strategies/xar_optimizer_simple.py
-```
-
-**Parameter Grid**:
-```python
-PARAM_GRID = {
-    "ema_fast": [5, 10, 15, 20],
-    "prior_surge_min": [0.05, 0.10, 0.15],
-    "consolidation_days": [3, 5, 7, 10],
-    "rvol_threshold": [1.0, 1.5, 2.0],
-    "stop_loss_pct": [0.03, 0.05, 0.07, 0.10],
-    "stop_atr_mult": [1.5, 2.0, 2.5]
-}
-```
-
-### 2. VONG/VOOG Optimizer (`vong_voog_optimizer.py`)
-
-Specialized optimizer for growth ETFs (Vanguard Russell 1000 Growth and S&P 500 Growth).
-
-**Features**:
-- Multi-ETF comparison
-- Growth-specific parameter tuning
-- Correlation analysis
-- Risk-adjusted return optimization
-
-**Usage**:
-```bash
-python strategies/vong_voog_optimizer.py
-```
-
-### 3. Fast Grid Optimizer (`fast_grid_optimizer.py`)
-
-High-performance optimizer using vectorbt for rapid backtesting.
-
-**Features**:
-- Vectorized backtesting for speed
-- Large parameter grid support
-- Parallel processing capability
-- Results export to CSV
-
-**Usage**:
-```bash
-python strategies/fast_grid_optimizer.py --symbol QQQ --start 2020-01-01 --end 2024-01-01
-```
-
-### 4. Sklearn Grid Search Optimizer (`sklearn_optimizer.py`)
+### Sklearn Grid Search Optimizer (`strategies/sklearn_optimizer.py`)
 
 Advanced optimizer using sklearn's ParameterGrid for systematic parameter tuning with the Christian Qullamaggie strategy.
 
 **Features**:
 - Multi-ticker batch optimization
 - 4 signal types (Breakout, Pullback, Volume, Momentum)
-- sklearn-compatible QuantQullamaggieEstimator
+- Walk-forward validation
 - Composite scoring (Sharpe ratio weighted)
 - Results export to CSV and PNG
-- Walk-forward validation
+- Detailed performance metrics
 
 **Usage**:
 ```bash
@@ -309,27 +256,14 @@ python strategies/sklearn_optimizer.py --symbols VTI --start 2024-01-01 --end 20
 - `output/multi_asset_optimization_summary.csv` - Combined results
 - `output/{ticker}_qullamaggie_optimization.png` - Equity curves
 - `output/{ticker}_qullamaggie_optimization.csv` - Full parameter results
-
-### 5. Grid Search Optimizer (`grid_search_optimizer.py`)
-
-Advanced parallel optimizer with comprehensive analysis.
-
-**Features**:
-- Multi-core parallel processing
-- Composite scoring function
-- Anti-overfitting validation
-- Detailed optimization reports
-
-**Usage**:
-```bash
-python strategies/grid_search_optimizer.py
-```
+- `results/xar_optimizer_summary_{timestamp}.json` - XAR optimization results
+- `results/xar_train_results_{timestamp}.csv` - Training data
 
 ---
 
 ## TradingView Integration
 
-### Pine Script v6 (`qullamaggie_pine_v6.pine`)
+### Pine Script v6 (`strategies/qullamaggie_pine_v6.pine`)
 
 Fully compatible TradingView Pine Script v6 implementation of the Christian Qullamaggie strategy.
 
@@ -364,6 +298,10 @@ Fully compatible TradingView Pine Script v6 implementation of the Christian Qull
 3. Copy contents from `strategies/qullamaggie_pine_v6.pine`
 4. Add to chart
 5. Configure parameters in settings
+
+**Production Version** (`deploy/tradingview/qullamaggie_breakout_v6.pine`):
+- Optimized for live trading deployment
+- Includes additional risk management features
 
 **Alerts**:
 - Breakout Alert
@@ -552,34 +490,21 @@ python main.py
 ```
 
 This will:
-1. Fetch market data for all configured asset classes
+1. Fetch market data for all asset classes
 2. Run both Breakout and EP strategies
 3. Generate performance reports and visualizations
-4. Save trade logs and integrity reports
+4. Save trade logs
 
-### Run Grid Search for XAR
-
-```bash
-python strategies/xar_optimizer_simple.py
-```
-
-Optimizes parameters specifically for the XAR ETF and outputs:
-- Top 5 parameter combinations
-- Sharpe ratio rankings
-- Walk-forward validation results
-- Performance metrics for each configuration
-
-### Run Grid Search for VONG/VOOG
+### Run Sklearn Optimizer
 
 ```bash
-python strategies/vong_voog_optimizer.py
+python strategies/sklearn_optimizer.py --symbols VTI
 ```
 
-Performs comparative optimization across growth ETFs:
-- Side-by-side performance comparison
-- Correlation analysis
-- Optimal parameter identification
-- Risk-adjusted return optimization
+Optimizes parameters for the specified ticker(s):
+- Single ticker or multi-ticker optimization
+- Walk-forward validation
+- Results saved to output/ and results/ directories
 
 ### Quick Test Mode
 
@@ -589,28 +514,24 @@ python main.py --quick
 
 Runs a fast test with limited tickers (AAPL, NVDA, BTC-USD) for rapid iteration.
 
-### Run Multi-Ticker Grid Search
+### Run Only Breakout Strategy
 
 ```bash
-python strategies/sklearn_optimizer.py --symbols ETH,XRP,GOLD,GOOG,TSLA,VDE,XAR,VONG,VOOG,VTI,VXUS
+python main.py --breakout-only
 ```
 
-Optimizes Christian Qullamaggie strategy parameters across 11 assets:
-- Cryptocurrencies: ETH, XRP
-- Commodities: GOLD
-- Individual Stocks: GOOG, TSLA
-- ETFs: VDE, XAR, VONG, VOOG, VTI, VXUS
+### Run Only EP Strategy
 
-Results saved to `output/multi_asset_optimization_summary.csv`
+```bash
+python main.py --ep-only
+```
 
 ### Custom Data Range
 
-Modify `config.json`:
-```json
-"backtest": {
-  "start_date": "2022-01-01",
-  "end_date": "2024-12-31"
-}
+Modify `config.py`:
+```python
+BACKTEST_START = "2022-01-01"
+BACKTEST_END = "2024-12-31"
 ```
 
 Then run:
@@ -622,23 +543,27 @@ python main.py
 
 ## Output Files
 
-After running backtests, the following files are generated in the `output/` directory:
+After running backtests, the following files are generated:
 
-### Reports
-
-| File | Description |
-|------|-------------|
-| `overall_statistics.txt` | Complete backtest summary with all metrics |
-| `integrity_report.txt` | Anti-cheating checklist verification |
-| `summary_by_ticker.csv` | Per-ticker performance summary |
-| `summary_by_asset_class.csv` | Aggregated by asset class |
-
-### Trade Data
+### Output Directory (`output/`)
 
 | File | Description |
 |------|-------------|
-| `trade_log.csv` | Complete trade transaction log (Guiding Principles 1) |
-| `rejected_trades.csv` | Trades rejected by risk management |
+| `backtest_results.txt` | Backtest output summary |
+| `multi_asset_optimization_summary.csv` | Combined optimization results |
+
+### Results Directory (`results/`)
+
+| File | Description |
+|------|-------------|
+| `xar_optimizer_summary_{timestamp}.json` | XAR optimization results |
+| `xar_train_results_{timestamp}.csv` | Training data with signals |
+
+### Trade Log
+
+| File | Description |
+|------|-------------|
+| `trade_log.csv` | Complete trade transaction log (generated in output/) |
 
 ### Visualizations
 
@@ -649,20 +574,12 @@ After running backtests, the following files are generated in the `output/` dire
 | `trade_analysis.png` | Win/loss analysis and metrics |
 | `drawdown_chart.png` | Drawdown analysis |
 
-### Optimization Results
-
-| File | Description |
-|------|-------------|
-| `optimization_report.txt` | Grid search results summary |
-| `optimization_results.csv` | All tested parameter combinations |
-| `top_parameters.json` | Best performing parameters |
-
 ---
 
 ## Requirements
 
 ### Python Version
-- Python 3.8 or higher
+- Python 3.8 or higher (3.13 recommended)
 
 ### Core Dependencies
 
@@ -670,16 +587,9 @@ After running backtests, the following files are generated in the `output/` dire
 pandas>=1.5.0
 numpy>=1.21.0
 yfinance>=0.2.0
-vectorbt>=0.24.0
 matplotlib>=3.5.0
 tqdm>=4.60.0
-```
-
-### Optional Dependencies
-
-```txt
-scipy>=1.7.0      # Additional statistical analysis
-plotly>=5.0.0     # Interactive visualizations
+scikit-learn>=1.0.0
 ```
 
 ### Install All Requirements
@@ -771,8 +681,9 @@ This project implements the trading methodology of Christian Qullamaggie, a reno
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.6 | 2026-03-09 | Updated README to reflect current codebase structure |
 | 1.5 | 2026-03-04 | Added sklearn optimizer with multi-ticker support, TradingView Pine Script v6 |
-| 1.4 | 2026-02-28 | Added grid search optimizers, enhanced EP strategy |
+| 1.4 | 2026-02-28 | Enhanced EP strategy with ORB confirmation |
 | 1.3 | 2026-02-28 | Added parameter optimization framework |
 | 1.2 | 2026-02-15 | Enhanced breakout with 4 signal types |
 | 1.1 | 2026-02-01 | Initial EP strategy implementation |

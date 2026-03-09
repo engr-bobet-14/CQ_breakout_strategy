@@ -61,3 +61,6 @@ Thumbs.db
 # Temp
 *.tmp
 temp/
+
+# Private
+Guiding_Principles.md
