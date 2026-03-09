@@ -107,8 +107,7 @@
     "staleness_days": 30,
     "sources": ["yahoo"],
     "api_keys": {
-      "alpha_vantage": "",
-      "polygon": ""
+      "note": "API keys should be set via environment variables: ALPHA_VANTAGE_API_KEY, POLYGON_API_KEY"
     }
   },
   
