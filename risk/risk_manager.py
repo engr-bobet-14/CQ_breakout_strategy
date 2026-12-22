@@ -263,6 +263,9 @@ class RiskManager:
         Returns:
             Tuple of (should_scale, shares_to_sell)
         """
+        if not self.exit_config.get('scale_out_enabled', True):
+            return False, 0
+        
         if trade.scaled_out or trade.status != TradeStatus.OPEN:
             return False, 0
         
@@ -298,6 +301,9 @@ class RiskManager:
         Returns:
             Tuple of (should_exit, reason)
         """
+        if not self.exit_config.get('time_exit_enabled', True):
+            return False, ""
+        
         if trade.status != TradeStatus.OPEN:
             return False, ""
         
@@ -326,7 +332,7 @@ class RiskManager:
             return False, ""
         
         # If scaled out, check EMA10 exit
-        if trade.scaled_out:
+        if trade.scaled_out and self.exit_config.get('ema10_exit_after_scale_enabled', True):
             if close < ema_10:
                 return True, "ema_10_exit"
         

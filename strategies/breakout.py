@@ -128,14 +128,12 @@ class EnhancedBreakoutStrategy:
         df['tight_atr'] = df['atr'] < df['atr_ma'] * 0.8
         
         # Count consolidation days
-        df['consolidation_days'] = 0
+        consol_days = []
         consol_count = 0
-        for i in range(len(df)):
-            if df['tight_atr'].iloc[i]:
-                consol_count += 1
-            else:
-                consol_count = 0
-            df['consolidation_days'].iloc[i] = consol_count
+        for tight in df['tight_atr']:
+            consol_count = consol_count + 1 if tight else 0
+            consol_days.append(consol_count)
+        df['consolidation_days'] = consol_days
         
         df['consolidation_valid'] = df['consolidation_days'] >= min_consol
         

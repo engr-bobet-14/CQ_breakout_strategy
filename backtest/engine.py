@@ -514,10 +514,9 @@ class BacktestEngine:
             # Update equity
             current_equity = self.risk_manager.state.cash_balance
             
-            # Add unrealized P&L from open positions
-            for pos_ticker, trade in open_positions.items():
-                unrealized = (current_row['close'] - trade.entry_price) * trade.shares_remaining
-                current_equity += unrealized
+            # Add market value of open positions (their cost already left cash)
+            for trade in open_positions.values():
+                current_equity += current_row['close'] * trade.shares_remaining
             
             equity.append(current_equity)
             equity_dates.append(current_date)

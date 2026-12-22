@@ -73,7 +73,10 @@
     "trail_ema_mid": 20,
     "stop_atr_multiplier": 2.0,
     "time_based_exit_days": 20,
-    "profit_target_pct": 0.15
+    "profit_target_pct": 0.15,
+    "scale_out_enabled": false,
+    "time_exit_enabled": false,
+    "ema10_exit_after_scale_enabled": false
   },
   
   "position_sizing": {

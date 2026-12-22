@@ -1,0 +1,7 @@
+-r requirements.txt
+numba
+pyarrow
+nbformat
+nbclient
+ipykernel
+pytest
