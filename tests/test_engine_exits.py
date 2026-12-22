@@ -1,3 +1,7 @@
+import json
+from collections import Counter
+from pathlib import Path
+
 import pandas as pd
 
 from backtest.engine import BacktestEngine
@@ -48,6 +52,16 @@ def test_switches_default_on_when_absent():
 
 def test_repo_config_disables_all_three():
     assert not any(EXIT_CONFIG[k] for k in SWITCHES)
+
+
+def test_repo_config_has_no_duplicate_keys():
+    def unique(pairs):
+        repeated = [k for k, n in Counter(k for k, _ in pairs).items() if n > 1]
+        assert not repeated, f"duplicate keys in config.json: {repeated}"
+        return dict(pairs)
+
+    path = Path(__file__).resolve().parents[1] / "config.json"
+    json.loads(path.read_text(), object_pairs_hook=unique)
 
 
 def test_classic_breakout_fires(synth):
