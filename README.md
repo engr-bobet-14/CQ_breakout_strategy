@@ -19,6 +19,12 @@ The Christian Qullamaggie Strategy is a sophisticated quantitative trading syste
 - **Comprehensive Risk Management** - Position sizing, stop-losses, and circuit breakers
 - **TradingView Integration** - Pine Script v6 for chart trading
 
+### How It Works
+
+[![Architecture: Yahoo Finance data feeds the breakout and episodic pivot detectors; signals pass an entry gate, become one open position, and leave through four exit rules](docs/strategy-architecture.svg)](docs/strategy-architecture.svg)
+
+For the full version with trade rules and known gaps, open [`docs/strategy-architecture.html`](docs/strategy-architecture.html) in a browser after cloning.
+
 ---
 
 ## Project Structure
@@ -78,7 +84,9 @@ Christian_Qullamaggie/
 └── docs/                              # Documentation
     ├── Christian_Qullamaggie_En.pdf
     ├── Christian_Qullamaggie_En.docx
-    └── Christian_Qullamaggie_CN.pdf
+    ├── Christian_Qullamaggie_CN.pdf
+    ├── strategy-architecture.svg          # Architecture diagram (shown above)
+    └── strategy-architecture.html         # Same diagram with notes
 ```
 
 ---

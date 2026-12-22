@@ -58,6 +58,9 @@ Thumbs.db
 # Ruff
 .ruff_cache/
 
+# Graphify (generated knowledge graph)
+graphify-out/
+
 # Temp
 *.tmp
 temp/
