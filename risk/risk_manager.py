@@ -200,6 +200,8 @@ class RiskManager:
         """
         Update trailing stop based on EMA
         
+        Not used: the engine never calls this. Its exits are the check_* methods.
+        
         Qullamaggie's exit rules:
         - After 5 days, scale out 1/3 and move stop to breakeven
         - Trail remaining using EMA10

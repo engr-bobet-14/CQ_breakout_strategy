@@ -645,13 +645,14 @@ def print_strategy_summary():
     RISK MANAGEMENT:
     - Position Size: 10-20% of account
     - Max Risk: 0.25-1% per trade
-    - Stop Loss: 1-1.5x ATR
+    - Stop Loss: 2x ATR below entry (breakout; episodic pivot sets its own)
     - Circuit Breaker: Halt after 4 consecutive losses
     
     EXIT STRATEGY:
-    - Scale out 1/3 after 5 days
-    - Move stop to breakeven
-    - Trail using EMA10/EMA20
+    - Stop: sell at the close if the day's low touches the stop
+    - Otherwise sell when the close is below EMA20
+    - Off by default: selling half from day 3, the EMA10 exit after it, and the
+      20-day limit. The "exit" section of config.json can switch them back on.
     
     EXPECTED PERFORMANCE:
     - Win Rate: ~35%

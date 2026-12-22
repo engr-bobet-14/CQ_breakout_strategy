@@ -51,7 +51,7 @@
     <header class="header">
       <p class="header-eyebrow">Architecture · python main.py</p>
       <h1>How the Qullamaggie strategy works</h1>
-      <p class="subtitle">Daily price data becomes buy signals. Each signal must pass a risk gate before it becomes a trade, and four exit rules decide when that trade is sold.</p>
+      <p class="subtitle">Daily price data becomes buy signals. Each signal must pass a risk gate before it becomes a trade, and two exit rules decide when that trade is sold.</p>
     </header>
 
     <div class="diagram-container">
@@ -204,8 +204,8 @@
         <line x1="680" y1="520" x2="896" y2="520" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
         <text x="680" y="538" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">1 stop: day's low touches the stop</text>
         <text x="680" y="554" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">2 trend: close below EMA20</text>
-        <text x="680" y="570" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">3 time: held 20 days</text>
-        <text x="680" y="586" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">4 profit: sell half from day 3</text>
+        <text x="680" y="570" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">time, profit and EMA10 exits are off;</text>
+        <text x="680" y="586" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">config.json can turn them back on</text>
 
         <!-- Results -->
         <rect x="1060" y="448" width="180" height="152" rx="6" fill="#f5f5f5"/>
@@ -248,16 +248,15 @@
           <li>A setup fires on the daily close. The buy fills at that same close, plus spread, slippage and 0.1% commission.</li>
           <li>The stop goes 2 ATR below entry. ATR is the average daily range over 14 days.</li>
           <li>Share count is the smaller of two limits: risk about 1.5% of cash between entry and stop, or spend 25% of cash.</li>
-          <li>From day 3, if in profit, half is sold and the stop moves up to the entry price. After that, a close below EMA10 also exits.</li>
-          <li>Anything left is sold after 20 calendar days, or on the last bar of the test.</li>
+          <li>Everything is sold at the close of the first day whose low touches the stop, or that closes below EMA20. Anything left is sold on the last bar of the test.</li>
+          <li>Three older exits are off: sell half from day 3 and move the stop to the entry price, then exit below EMA10, and sell after 20 days. The <code>exit</code> section of <code>config.json</code> can turn them back on.</li>
         </ol>
       </article>
       <article class="card">
         <div class="card-header"><span class="card-dot coral"></span><h2>Where the code differs from its settings or README</h2></div>
         <ul>
           <li><strong>Episodic pivot is silent.</strong> The hourly request never passes its interval to Yahoo, so it gets daily bars and finds no first-hour breakout. It only signals when the hourly download fails. <code>data_fetcher.py</code></li>
-          <li><strong>Equity dips on every buy.</strong> Open positions add only their profit, not their cost, so drawdown and Sharpe are distorted. <code>engine.py</code></li>
-          <li><strong>The second scale-out never runs.</strong> The 25% sale at day 5 is blocked once the first sale is done. <code>risk_manager.py</code></li>
+          <li><strong>The second scale-out never runs</strong>, even with scale-out turned on. The 25% sale at day 5 is blocked once the first sale is done. <code>risk_manager.py</code></li>
           <li><strong>A 4-loss halt is permanent</strong> for that ticker's run. Nothing calls the reset.</li>
           <li><strong>Unused:</strong> the 4-position limit, <code>--breakout-only</code> and <code>--ep-only</code>.</li>
         </ul>

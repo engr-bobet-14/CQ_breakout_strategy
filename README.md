@@ -21,7 +21,7 @@ The Christian Qullamaggie Strategy is a sophisticated quantitative trading syste
 
 ### How It Works
 
-[![Architecture: Yahoo Finance data feeds the breakout and episodic pivot detectors; signals pass an entry gate, become one open position, and leave through four exit rules](docs/strategy-architecture.svg)](docs/strategy-architecture.svg)
+[![Architecture: Yahoo Finance data feeds the breakout and episodic pivot detectors; signals pass an entry gate, become one open position, and leave through two exit rules](docs/strategy-architecture.svg)](docs/strategy-architecture.svg)
 
 For the full version with trade rules and known gaps, open [`docs/strategy-architecture.html`](docs/strategy-architecture.html) in a browser after cloning.
 
@@ -39,6 +39,7 @@ Christian_Qullamaggie/
 ├── Guiding_Principles.md              # Backtesting standards document
 ├── main.py                             # Main entry point
 ├── requirements.txt                    # Python dependencies
+├── requirements-validation.txt         # Exact versions for the validation
 ├── .env.example                        # Environment variables template
 │
 ├── backtest/                          # Core backtesting engine
@@ -73,7 +74,24 @@ Christian_Qullamaggie/
 │   ├── backtest_results.txt           # Backtest output
 │   └── multi_asset_optimization_summary.csv
 │
-├── results/                           # Optimization results
+├── validation/                        # Validation of the breakout strategy (see Validation)
+│   ├── settings.py                    # Frozen settings, candidates and gates
+│   ├── universe.py, panel.py          # Binance data and price table
+│   ├── kernel.py                      # Fast backtest
+│   ├── selection.py, metrics.py       # Cross-validation, PSR, DSR, PBO
+│   ├── permute.py, mcpt.py            # Permutation tests
+│   └── gates.py, report.py, plots.py  # Verdict, tables and charts
+│
+├── notebooks/
+│   └── cq_breakout_validation.ipynb   # Validation results
+│
+├── scripts/
+│   └── build_notebook.py              # Writes and runs the notebook
+│
+├── tests/                             # pytest suite
+│
+├── results/                           # Optimization and validation results
+│   ├── cq_validation_summary.json     # Validation gates, tables and permuted scores
 │   ├── xar_optimizer_summary_*.json   # XAR optimizer results
 │   └── xar_train_results_*.csv        # Training data
 │
@@ -311,6 +329,8 @@ Fully compatible TradingView Pine Script v6 implementation of the Christian Qull
 - Optimized for live trading deployment
 - Includes additional risk management features
 
+**Exits differ from the Python engine**: the Pine scripts were not changed. The production version still uses the old exits (partial sales on days 3 and 5, EMA10 after that, 20 days), and `strategies/qullamaggie_pine_v6.pine` uses an ATR trailing stop.
+
 **Alerts**:
 - Breakout Alert
 - Pullback Alert
@@ -444,9 +464,9 @@ id,timestamp,symbol,side,quantity,exec_price,wap,gross_value,pnl,accum_pnl,sella
 
 [`notebooks/cq_breakout_validation.ipynb`](notebooks/cq_breakout_validation.ipynb) explains the terms and shows the data, assumptions, charts, code audit and limits. It can be read without running anything. The gate inputs, result tables and all permuted scores are in `results/cq_validation_summary.json`.
 
-For this test, the 20-day time exit, the partial sale and the EMA10 exit are switched off in the `exit` section of `config.json`. Set the three switches to `true` to get them back.
+For this test, the 20-day time exit, the partial sale and the EMA10 exit are switched off in the `exit` section of `config.json`. This applies to episodic pivot trades too, because both strategies share the exit code. Set the three switches to `true` to get them back.
 
-To run it again (Python 3.13, about 20 minutes on 4 cores):
+To run it again you need Linux (on Windows use WSL) and Python 3.13. It takes about 20 minutes on 4 cores. Other package versions or processors may change the last digits.
 
 ```bash
 pip install -r requirements-validation.txt
@@ -493,16 +513,16 @@ All strategy parameters are centralized in `config.json`:
 
 ### Exit Strategy
 
+A position is sold at the close when the day's low touches the stop, or otherwise when the close is below EMA20. The breakout stop is the entry price minus 2 x ATR (fixed in `strategies/breakout.py`). The older exits are off; set these switches to `true` to turn them back on:
+
 ```json
 "exit": {
-  "scale_out_enabled": true,
+  "scale_out_enabled": false,               // sell half from day 3 if in profit, stop to entry price
   "scale_out_days": 3,
   "scale_out_pct": 0.50,
-  "trail_ema_fast": 10,
-  "trail_ema_mid": 20,
-  "stop_atr_multiplier": 2.0,
-  "time_based_exit_days": 20,
-  "profit_target_pct": 0.15
+  "ema10_exit_after_scale_enabled": false,  // after the half sale, exit below EMA10
+  "time_exit_enabled": false,               // sell after 20 days
+  "time_based_exit_days": 20
 }
 ```
 
@@ -674,6 +694,8 @@ The system reports comprehensive performance metrics following industry standard
 | `avg_trade_pnl` | Average profit/loss per trade |
 
 ### Example Output
+
+This shows the format only. The numbers are not a validated result; see [Validation](#validation) for those.
 
 ```
 ========================================================

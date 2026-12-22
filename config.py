@@ -46,7 +46,8 @@ EP_CONFIG = {
     "consolidation_lookback": 126,      # 6 months for pre-EP consolidation
 }
 
-# Exit Strategy Parameters
+# Exit Strategy Parameters (old values: nothing imports this file; the engine reads config.json,
+# where scaling out and the EMA10 exit are switched off)
 EXIT_CONFIG = {
     "scale_out_days": 5,                # Scale out after 5 days
     "scale_out_pct": 0.33,              # Sell 1/3 of position
