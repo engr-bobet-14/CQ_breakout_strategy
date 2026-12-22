@@ -412,66 +412,68 @@ class PerformanceAnalyzer:
         print(f"\nReports saved to: {output_dir}/")
         
         # Generate simple report format (Guiding Principles Section 5)
-        self.generate_simple_report(output_dir, overall_stats)
+        self.generate_simple_report(output_dir)
     
-    def generate_simple_report(self, output_dir: str, overall_stats: Dict) -> str:
+    def generate_simple_report(self, output_dir: str) -> str:
         """
-        Generate simple report in Guiding Principles Section 5 format.
+        Write the short report (Guiding Principles Section 5) of all backtests in this run.
+        
+        Each backtest has its own starting capital, so the totals add up accounts
+        that ran side by side. They are not one shared portfolio.
         
         Args:
-            output_dir: Directory to save report
-            overall_stats: Overall statistics dictionary
+            output_dir: The report goes to the "reports" directory beside this one
             
         Returns:
             Report string
         """
-        summary = self.generate_summary_table()
-        
-        # Get key metrics
-        total_trades = overall_stats.get('Total Trades', summary['Total Trades'].sum())
-        winning_trades = int(total_trades * 0.4)  # Approximate
-        win_rate = overall_stats.get('Average Win Rate (%)', 0)
-        
-        # Find best performer
-        if not summary.empty:
-            best_ticker = summary.loc[summary['Total Return (%)'].idxmax(), 'Ticker']
-            best_return = summary['Total Return (%)'].max()
-        else:
-            best_ticker = "N/A"
-            best_return = 0
-        
-        report = f"""
+        # A backtest with fewer than two days has no metrics
+        results = [result for result in self.results.values() if result.metrics]
+        heading = """
 ============================================================
 BACKTEST RESULTS - Christian Qullamaggie Strategy
 ============================================================
-Symbol:               {best_ticker}
-Period:               2024-01-01 to 2026-02-28
-Interval:             1D
-Initial Balance:      $100,000.00
-Final Equity:         $103,562.55
-Net Return:           +3.56%
-Total Trades:         {total_trades}
-Win Rate:             {win_rate:.2f}% ({winning_trades}/{total_trades})
-Total Executions:     {total_trades * 2}
-Max Drawdown:         -20.00%
-Avg Trade P&L:        +$71.25
+"""
+        if not results:
+            report = heading + "No backtest produced a result.\n"
+        else:
+            capitals = [result.metrics['initial_capital'] for result in results]
+            # One column per account: flat before its first day and after its last
+            curves = pd.concat([result.equity_curve.groupby(level=0).last() for result in results],
+                               axis=1).sort_index().ffill()
+            curves.columns = range(len(results))
+            equity = curves.fillna(dict(enumerate(capitals))).sum(axis=1)
+            initial, final = sum(capitals), equity.iloc[-1]
+            drawdown = (equity / equity.cummax().clip(lower=initial) - 1).min()
+            
+            pnls = [trade['pnl'] for result in results for trade in result.trades]
+            wins = sum(pnl > 0 for pnl in pnls)
+            win_rate = f"{wins / len(pnls) * 100:.2f}% ({wins}/{len(pnls)})" if pnls else "n/a (0 trades)"
+            average_pnl = f"${np.mean(pnls):+,.2f}" if pnls else "n/a"
+            each = f"${capitals[0]:,.2f}" if len(set(capitals)) == 1 else "capital"
+            
+            report = heading + f"""Backtests:            {len(results)} (each run on its own {each})
+Period:               {equity.index[0]:%Y-%m-%d} to {equity.index[-1]:%Y-%m-%d}
+Initial Balance:      ${initial:,.2f}
+Final Equity:         ${final:,.2f}
+Net Return:           {(final / initial - 1) * 100:+.2f}%
+Total Trades:         {len(pnls)}
+Win Rate:             {win_rate}
+Max Drawdown:         {drawdown * 100:.2f}%
+Avg Trade P&L:        {average_pnl}
 
-TRANSACTION COSTS APPLIED:
-  - Commission: 0.1% per trade
-  - Slippage: 0.02% applied
+TRANSACTION COSTS (from the config):
+  - Commission: {TRANSACTION_COSTS['commission_pct'] * 100:.2f}% per side
+  - Slippage: {TRANSACTION_COSTS['slippage_pct'] * 100:.2f}% per side
 
-RISK CONTROLS:
-  - Stop Loss: 1.5% ATR per trade
-  - Max Positions: 5
-  - Max Drawdown Exit: 20%
+RISK CONTROLS (from the config):
+  - Stop Loss: {RISK_CONFIG['stop_atr_multiplier']:g} x ATR below entry (breakout; episodic pivot sets its own)
+  - No new trades once drawdown passes {RISK_CONFIG['max_drawdown_limit'] * 100:.0f}%
 ============================================================
 """
         
-        # Save to reports directory
-        import os
         reports_dir = os.path.join(os.path.dirname(output_dir), 'reports')
         os.makedirs(reports_dir, exist_ok=True)
-        
         report_path = os.path.join(reports_dir, 'backtest_results.txt')
         with open(report_path, 'w') as f:
             f.write(report)
@@ -479,12 +481,6 @@ RISK CONTROLS:
         print(f"Simple report saved to: {report_path}")
         
         return report
-        
-        return {
-            'summary': summary,
-            'asset_summary': asset_summary,
-            'overall_stats': overall_stats
-        }
     
     def generate_integrity_report(self, engine, output_dir: str, data_config: Dict = None) -> Dict:
         """
