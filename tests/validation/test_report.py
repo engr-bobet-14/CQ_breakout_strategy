@@ -88,6 +88,13 @@ def test_cash_rules():
     assert 1 + reported["net_return"] == pytest.approx((0.9 - 0.01) * 0.9 * (1.1 - 0.02) * 1.1 ** 3)
 
 
+def test_exposure():
+    """A position is 1/20 of the account, up to 20 positions; a refit in cash holds nothing."""
+    sims = [SimpleNamespace(n_open=np.array([99, 10, 20, 40, 5])), SimpleNamespace(n_open=np.array([99, 0, 0, 5, 5]))]
+    exposure = report._exposure(sims, [(1, 2), (3, 3), (4, 4)], np.array([[1, 0], [0.5, 0.5], [0, 0]]))
+    np.testing.assert_allclose(exposure, [0.5, 1, 0.625, 0])
+
+
 def test_drift_cost_by_hand():
     """Two positions held over days 1 to 3; the first doubles on day 1, then nothing moves."""
     close = np.array([[1.0, 1.0], [2.0, 1.0], [2.0, 1.0], [2.0, 1.0], [2.0, 1.0]])

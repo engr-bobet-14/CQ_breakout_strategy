@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOK = ROOT / "notebooks" / "cq_breakout_validation.ipynb"
 SUMMARY = ROOT / "results" / "cq_validation_summary.json"
 
-# The notebook in order. "lead" is filled in from the summary after the run.
+# The notebook in order. "lead" and @@WAITING@@ are filled in from the summary after the run.
 CELLS = [
 ("lead", ""),
 
@@ -197,7 +197,7 @@ show(report.seed_table(backtests, checks))
 ("text", '''
 The walk-forward curve starts in January 2022. Every 90 days it chooses again using only the two years before.
 
-It has no rule for stopping. It takes the best candidates even if they lost money in those two years, and holds cash only when no candidate has 30 training trades and a score. A trader might have stopped instead. The second table under the chart shows what that would have changed.
+It has no rule for stopping. It takes the best candidates even if they lost money in those two years, and goes fully to cash only when no candidate has 30 training trades and a score. A trader might have stopped instead. The second table under the chart shows what that would have changed.
 '''),
 ("code", '''
 display(plots.walk_forward_equity(
@@ -210,11 +210,14 @@ cash = checks["walk_forward_cash_rules"]
 reported, *waiting = cash["results"]
 show(report.cash_table(checks))
 display(Markdown(
-    f"**Would waiting in cash have helped?** In {cash['refits_with_training_loss']} of {refits} refits the chosen mix "
-    f"had lost money in its own training years, and it was traded anyway. With two rules that can wait in cash, the "
+    f"**Would waiting in cash have helped?** Not really. In {cash['refits_with_training_loss']} of {refits} refits the chosen mix "
+    f"had lost money in its own training years, and it was traded anyway. With two rules that can go fully to cash, the "
     f"net return is "
     f"{' and '.join(f'{rule["net_return"]:+.1%}' for rule in waiting)} instead of {reported['net_return']:+.1%}. "
-    f"These rules were added after the result and are not part of any gate."))
+    f"The loss is smaller only because less was traded. The trades taken were worse, as the lower profit factor shows.\\n\\n"
+    f"Even as reported, much of the account is often in cash, because each position gets at most 1/20 of it: on average "
+    f"{checks['walk_forward_mean_exposure']:.0%} was invested. These figures and rules were added after the result and "
+    f"are not part of any gate."))
 '''),
 ("text", '''
 @@WALK@@
@@ -353,6 +356,7 @@ New: the `validation/` package (`settings`, `universe`, `panel`, `kernel`, `perm
 | `backtest/engine.py` | A signal is filled at the same close that creates it | mild lookahead | Not changed; the next-open run measures it |
 | `strategies/episodic_pivot.py:267` | The daily path enters at the day's high, known only after the close | **yes** | Not fixed; episodic pivot is not part of this test |
 | `strategies/sklearn_optimizer.py` | One 70/30 split; the stop setting is ignored; the setup switches control the wrong setups | weak validation | Not fixed; not used here |
+| `backtest/performance.py:417`, `generate_simple_report` | Every full `main.py` run writes fixed values to `reports/backtest_results.txt`, whatever the backtest gave: final equity $103,562.55, return +3.56%, drawdown -20%, average P&L +$71.25, and 40% of trades as winners | no | Not fixed; older than this work, no effect on this test |
 | `strategies/breakout.py`, `generate_signals` | A coin with fewer than 100 bars in total gives no signals, which uses its future length | **yes** | Not copied; the universe needs 100 earlier bars instead |
 | `strategies/breakout.py`, `detect_trend_pullback` | The "within 8%" test compares the close with 92% of the same close, so it is always true | no | Not fixed; tested as it is |
 | `strategies/breakout.py` | `consolidation_max_days` and momentum's `rvol_threshold` in the config are never read (momentum uses a fixed 1.0) | no | Not fixed; tested as it is |
@@ -463,7 +467,7 @@ This last check was added after seeing the result, to explain it. It is not part
 DSR is strict here, because the wide difference between the two groups raises the bar it sets. PSR has no such effect and fails too.
 """,
 "VERDICT": """
-**What this means.** On Binance spot, with these exits and costs, there is no evidence that CQ Breakout has an edge. Choosing only from past data, and always staying invested, lost nearly all the money. Two versions that could wait in cash, checked after the result, lost most of it too.
+**What this means.** On Binance spot, with these exits and costs, there is no evidence that CQ Breakout has an edge. Choosing only from past data, and never stopping, lost nearly all the money. Two versions that could go fully to cash, checked after the result, returned @@WAITING@@.
 
 """,
 "NOT": """
@@ -474,19 +478,24 @@ The gates were not adjusted after seeing these results.
 }
 
 
+def waiting_returns(summary: dict) -> str:
+    """Net returns of the walk-forward versions that can go fully to cash."""
+    _, *waiting = summary["diagnostics_after_result"]["walk_forward_cash_rules"]["results"]
+    return " and ".join(f"{rule['net_return']:+.0%}" for rule in waiting)
+
+
 def lead(summary: dict) -> str:
     """The opening cell: the verdict first."""
     gates = summary["gates"]
     walk = next(row for row in summary["summary_rows"] if row["name"] == "Walk-forward, close fill")
     result = "lost" if walk["net_return"] < 0 else "made"
-    waiting = summary["diagnostics_after_result"]["walk_forward_cash_rules"]["results"][1:]
     return f"""# CQ Breakout: validation on Binance spot
 
 **{summary['verdict']}**. The strategy passed {sum(gate['passed'] for gate in gates)} of {len(gates)} gates, and it needs all of them.
 
-Choosing settings only from the past and trading them from January 2022 to November 2026, it {result} **{abs(walk['net_return']):.0%}** after costs. This test always stays invested, even after a losing training period. Two versions that could wait in cash, checked after the result, returned {' and '.join(f"{rule['net_return']:+.0%}" for rule in waiting)}.
+Choosing settings only from the past and trading them from January 2022 to November 2026, it {result} **{abs(walk['net_return']):.0%}** after costs. This test never stops trading, even after a losing training period. Two versions that could go fully to cash, checked after the result, returned {waiting_returns(summary)}.
 
-This notebook shows the data, the assumptions, every test and the audit of the code. The charts and result tables are computed by the `validation/` package; the tables of terms, assumptions and audit findings are typed text. To run it again, see "Validation" in the README."""
+This notebook shows the data, the assumptions, every test and the audit of the code. The charts and result tables are computed by the `validation/` package; the tables of terms, spec differences, excluded pairs, cost assumptions and audit findings are typed text. To run it again, see "Validation" in the README."""
 
 
 def build() -> None:
@@ -502,7 +511,10 @@ def build() -> None:
     NOTEBOOK.parent.mkdir(exist_ok=True)
     NotebookClient(notebook, timeout=600, kernel_name="python3", record_timing=False,
                    resources={"metadata": {"path": str(NOTEBOOK.parent)}}).execute()
-    notebook.cells[0].source = lead(json.loads(SUMMARY.read_text(encoding="utf-8")))
+    summary = json.loads(SUMMARY.read_text(encoding="utf-8"))
+    notebook.cells[0].source = lead(summary)
+    for cell in notebook.cells:
+        cell.source = cell.source.replace("@@WAITING@@", waiting_returns(summary))
     nbformat.validate(notebook)
     nbformat.write(notebook, NOTEBOOK)
     print(f"wrote {NOTEBOOK.relative_to(ROOT)} and {SUMMARY.relative_to(ROOT)}")

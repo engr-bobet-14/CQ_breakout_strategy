@@ -316,6 +316,12 @@ def _cash_rules(returns: np.ndarray, rate: float, training: list[tuple], blocks:
     return {"training_pf_of_chosen_mix": mix_pf, "refits_with_training_loss": int(lost.sum()), "results": results}
 
 
+def _exposure(sims: list[Sim], blocks: list[tuple[int, int]], weights: np.ndarray) -> np.ndarray:
+    """Share of the account in coins on each day of `blocks`, holding `weights[i]` of the candidates over `blocks[i]`."""
+    invested = np.column_stack([np.minimum(sim.n_open / settings.MIN_SLOTS, 1) for sim in sims])
+    return np.concatenate([(invested[first:last + 1] * w).sum(axis=1) for (first, last), w in zip(blocks, weights)])
+
+
 def _drift_cost(sim: Sim, panel: Panel) -> np.ndarray:
     """Daily cost, close fill, of trading each held position back to its target weight after its price moved.
 
@@ -414,6 +420,7 @@ def diagnostics_after_result(panel: Panel, backtests: Backtests, workers: int = 
                            "cpcv_median_net_pf": [score[1] for score in review]},
         "walk_forward_cash_rules": _cash_rules(draws.returns, draws.rate, walk_training, walk_blocks,
                                                backtests.walk_weights),
+        "walk_forward_mean_exposure": float(_exposure(sims, walk_blocks, backtests.walk_weights).mean()),
         "price_drift_cost": _drift_scores(sims, panel, draws, weights, walk_blocks, backtests.walk_weights),
     }
 
