@@ -137,7 +137,9 @@ def correlation_matrices(real: pd.DataFrame, permuted: pd.DataFrame) -> Figure:
 
 
 @_chart
-def permutation_histogram(permuted: np.ndarray, real: float, p: float, test: str) -> Figure:
+def permutation_histogram(permuted: np.ndarray, real: float, p: float, test: str,
+                          xlabel: str = "Net profit factor of the selection run on shuffled prices",
+                          ylabel: str = "Permutations") -> Figure:
     """Permuted net profit factors with the real score as a red line."""
     figure, axes = _figure(size=(10, 4.6))
     counts, _, _ = axes.hist(permuted[~np.isnan(permuted)], bins=40, color=CONTEXT, edgecolor="white", linewidth=1)
@@ -148,7 +150,7 @@ def permutation_histogram(permuted: np.ndarray, real: float, p: float, test: str
     axes.annotate(f"Real strategy: {real:.3f}", (real, counts.max() * 1.1), xytext=(-8 if left else 8, 0),
                   textcoords="offset points", ha="right" if left else "left", va="center", fontweight="bold")
     axes.set_title(f"{test}: p-value {p:.4f}")
-    axes.set_xlabel("Net profit factor of the selection run on shuffled prices")
-    axes.set_ylabel("Permutations")
+    axes.set_xlabel(xlabel)
+    axes.set_ylabel(ylabel)
     axes.grid(axis="x", visible=False)
     return figure

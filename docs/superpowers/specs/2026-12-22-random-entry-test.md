@@ -39,3 +39,10 @@ What is left to test is the trigger: the quiet phase, the new 20-day high and th
 - The month is taken as given, so skill at trading in the right months is not credited.
 - Signals on neighbouring days are moved independently, although they may be related.
 - With 94 separate days, only a large edge can be detected. The report shows the profit factor that would have been needed.
+
+## Added after the first result
+
+The first run gave p = 0.58 for the main version. It also showed a flaw in the design: a month that contains breakouts is usually a month in which prices rose, so random entries made before the breakout profit from hindsight. Two versions without this were added. They do not replace the main result:
+
+- **After the signal:** each signal day moves to a random day among the 30 days from it on.
+- **Same day:** the day stays, only the coins are random.

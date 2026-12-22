@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT))
 import numpy as np
 from IPython.display import HTML, Markdown, display
 
-from validation import plots, report, settings
+from validation import plots, random_entry, report, settings
 from validation.gates import evaluate_gates, verdict
 
 def show(table):
@@ -341,11 +341,11 @@ display(Markdown(
 | `config.json` | `exit` section | `scale_out_enabled`, `time_exit_enabled` and `ema10_exit_after_scale_enabled` set to `false`. This also changes what `main.py` does by default, for breakout **and episodic pivot** trades: both use the same exit code and settings. |
 | `strategies/breakout.py` | `detect_classic_breakout` | Tight-day counter repaired |
 | `backtest/engine.py` | `_simulate` | Equity curve repaired |
-| `backtest/performance.py` | `print_strategy_summary` | Printed stop and exit rules corrected; no calculation changed |
+| `backtest/performance.py` | `print_strategy_summary`, `generate_simple_report` | Printed stop and exit rules corrected; the short report now shows the results of the run |
 | `README.md`, `docs/strategy-architecture.*`, comments in `config.py` and `risk/risk_manager.py` | | Exit rules described as they now are; Validation section added |
 | `requirements-validation.txt`, `.gitignore` | | Exact package versions for this work, notebook kept in git |
 
-New: the `validation/` package (`settings`, `universe`, `panel`, `kernel`, `permute`, `metrics`, `selection`, `mcpt`, `gates`, `report`, `plots`), `scripts/build_notebook.py` and `tests/`.
+New: the `validation/` package (`settings`, `universe`, `panel`, `kernel`, `permute`, `metrics`, `selection`, `mcpt`, `gates`, `random_entry`, `report`, `plots`), `scripts/build_notebook.py` and `tests/`.
 
 ### Bugs found
 
@@ -356,7 +356,7 @@ New: the `validation/` package (`settings`, `universe`, `panel`, `kernel`, `perm
 | `backtest/engine.py` | A signal is filled at the same close that creates it | mild lookahead | Not changed; the next-open run measures it |
 | `strategies/episodic_pivot.py:267` | The daily path enters at the day's high, known only after the close | **yes** | Not fixed; episodic pivot is not part of this test |
 | `strategies/sklearn_optimizer.py` | One 70/30 split; the stop setting is ignored; the setup switches control the wrong setups | weak validation | Not fixed; not used here |
-| `backtest/performance.py:417`, `generate_simple_report` | Every full `main.py` run writes fixed values to `reports/backtest_results.txt`, whatever the backtest gave: final equity $103,562.55, return +3.56%, drawdown -20%, average P&L +$71.25, and 40% of trades as winners | no | Not fixed; older than this work, no effect on this test |
+| `backtest/performance.py`, `generate_simple_report` | Every full `main.py` run wrote the same made-up equity, return, drawdown and average profit to `reports/backtest_results.txt`, and assumed that 40% of trades won | no | Fixed; no effect on this test |
 | `strategies/breakout.py`, `generate_signals` | A coin with fewer than 100 bars in total gives no signals, which uses its future length | **yes** | Not copied; the universe needs 100 earlier bars instead |
 | `strategies/breakout.py`, `detect_trend_pullback` | The "within 8%" test compares the close with 92% of the same close, so it is always true | no | Not fixed; tested as it is |
 | `strategies/breakout.py` | `consolidation_max_days` and momentum's `rvol_threshold` in the config are never read (momentum uses a fixed 1.0) | no | Not fixed; tested as it is |
@@ -434,6 +434,29 @@ display(Markdown(
 ("text", '''
 @@NOT@@
 '''),
+
+("text", '''
+## Follow-up: random-entry test
+
+This test was added after the verdict and cannot change it. It asks about the classic breakout alone: **does entering on the breakout beat entering a similar coin on a random day?**
+
+It keeps the real prices, exits, costs and number of trades, and moves only the entries. That avoids the weak spot of the permutation tests, where shuffling breaks up the quiet days this setup needs. A similar coin is up at least 10% over 63 days, above its EMA20, and about as volatile. Trades that started on the same day are moved together. The rules are the ones in `config.json`, not the best of the 54.
+
+The design was written down and committed before the first run: `docs/superpowers/specs/2026-12-22-random-entry-test.md`. The limit is p < 0.01, as before.
+'''),
+("code", '''
+entries = random_entry.run_all(panel)
+main = entries["matched"]
+display(Markdown(
+    f"{main['trades']} classic breakout trades, started on {main['signal_days']} different days. To pass, the real net "
+    f"profit factor had to be above {main['needed']:.2f}. It is {main['real']:.2f}."))
+display(plots.permutation_histogram(np.array(main["random"]), main["real"], main["p"], "Random-entry test",
+                                    "Net profit factor with random entries", "Random versions"))
+show(random_entry.table(entries))
+'''),
+("text", '''
+@@RANDOM@@
+'''),
 ]
 
 # Readings of the results, written after the final run. Figures stay in the computed cells.
@@ -470,8 +493,18 @@ DSR is strict here, because the wide difference between the two groups raises th
 **What this means.** On Binance spot, with these exits and costs, there is no evidence that CQ Breakout has an edge. Choosing only from past data, and never stopping, lost nearly all the money. Two versions that could go fully to cash, checked after the result, returned @@WAITING@@.
 
 """,
+"RANDOM": """
+**Reading.** No edge was found. Similar coins bought on random days of the same month did just as well as the breakouts.
+
+**A flaw in this design, checked afterwards.** A month that contains breakouts is usually a month in which prices rose. Random entries made before the breakout profit from that hindsight. The last two rows remove it:
+
+- **Same day:** another similar coin, bought on the day of the breakout, did as well as the breakout coin. The signal does not pick better coins.
+- **Within 30 days from the signal:** random entries did worse than the breakouts, but not clearly enough to pass. Breakouts may appear on good days for the whole market.
+
+So if there is anything here, it is the day and not the coin. That is an idea for a new test on new data, not a result: these rows were added after seeing the first one, and five versions were tried.
+""",
 "NOT": """
-**What it does not mean.** The classic breakout alone is not proven worthless. It has too few trades to tell. A fair test of it would need new data or more markets, with the rules fixed beforehand.
+**What it does not mean.** The classic breakout alone is not proven worthless. It has too few trades to tell. The follow-up test below finds no edge in it either. A fair test would need new data or more markets, with the rules fixed beforehand.
 
 The gates were not adjusted after seeing these results.
 """,

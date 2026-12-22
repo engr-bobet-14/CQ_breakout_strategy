@@ -80,6 +80,7 @@ Christian_Qullamaggie/
 │   ├── kernel.py                      # Fast backtest
 │   ├── selection.py, metrics.py       # Cross-validation, PSR, DSR, PBO
 │   ├── permute.py, mcpt.py            # Permutation tests
+│   ├── random_entry.py                # Random-entry test of the classic breakout
 │   └── gates.py, report.py, plots.py  # Verdict, tables and charts
 │
 ├── notebooks/
@@ -464,7 +465,9 @@ id,timestamp,symbol,side,quantity,exec_price,wap,gross_value,pnl,accum_pnl,sella
 
 [`notebooks/cq_breakout_validation.ipynb`](notebooks/cq_breakout_validation.ipynb) explains the terms and shows the data, assumptions, charts, code audit and limits. It can be read without running anything. The gate inputs, result tables and all permuted scores are in `results/cq_validation_summary.json`.
 
-For this test, the 20-day time exit, the partial sale and the EMA10 exit are switched off in the `exit` section of `config.json`. This applies to episodic pivot trades too, because both strategies share the exit code. Set the three switches to `true` to get them back.
+**Follow-up on the classic breakout alone:** a random-entry test found no edge in it either (p = 0.58, needed < 0.01). Similar coins bought on random days of the same month did as well as the breakouts. To run only this test: `python -m validation.random_entry`. The results are in `results/random_entry_test.json`.
+
+For the validation, the 20-day time exit, the partial sale and the EMA10 exit are switched off in the `exit` section of `config.json`. This applies to episodic pivot trades too, because both strategies share the exit code. Set the three switches to `true` to get them back.
 
 To run it again you need Linux (on Windows use WSL) and Python 3.13. It takes about 20 minutes on 4 cores. Other package versions or processors may change the last digits.
 

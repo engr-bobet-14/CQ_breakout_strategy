@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from numba import njit
 
 from config_loader import BREAKOUT_CONFIG
@@ -28,6 +29,17 @@ VOLATILITY_GROUPS = 3
 FALLBACKS = ("similar", "any_volatility", "any_member")
 STREAM = 2                  # separates these draws from the permutations and the selection seeds
 MAX_TRIES = 1000
+AFTER_DAYS = 30             # window of the "after" draws, the signal day included
+# Name, fill, matched, days. The first decides. The last two were added after its result:
+# a month with breakouts is known to have risen, which helps random entries made before them.
+VERSIONS = (("matched", "close", True, "month"), ("matched_next_open", "next_open", True, "month"),
+            ("loose", "close", False, "month"),
+            ("after_the_signal", "close", True, "after"), ("same_day", "close", True, "same_day"))
+LABELS = {"matched": "Similar coin, same month (decides)",
+          "matched_next_open": "The same, filled at the next open",
+          "loose": "Any coin, same month",
+          "after_the_signal": "Similar coin, within 30 days from the signal (added after the result)",
+          "same_day": "Similar coin, same day (added after the result)"}
 ENTRY = np.dtype([("asset", np.int64), ("signal", np.int64), ("exit", np.int64)])
 
 
@@ -79,9 +91,13 @@ def net_returns(prepared: Prepared, asset: np.ndarray, signal: np.ndarray, fill:
 class RandomEntry:
     """The real trades from bar `start` on, and random draws that imitate them."""
 
-    def __init__(self, panel: Panel, trades: np.ndarray, start: int, fill: str = "close", matched: bool = True):
+    def __init__(self, panel: Panel, trades: np.ndarray, start: int, fill: str = "close", matched: bool = True,
+                 days: str = "month"):
+        """`days` a signal day may move to: its "month", the 30 days from it on ("after"), or only the "same_day"."""
+        if days not in ("month", "after", "same_day"):
+            raise ValueError(f"unknown days {days!r}")
         self.prepared = p = prepare(panel)
-        self.start, self.fill = start, fill
+        self.start, self.fill, self.days = start, fill, days
         self.lead = int(fill == "next_open")
         kept = trades[trades["t0"] - self.lead >= start]
         self.real = self._entries(kept["asset"], kept["t0"] - self.lead)
@@ -95,13 +111,13 @@ class RandomEntry:
 
         self.group = np.zeros(p.close.shape, dtype=np.int64)    # 1 to 3 for a similar coin, else 0
         self.real_group = np.ones(len(self.real), dtype=np.int64)
-        for month in np.unique(self.month[self.real["signal"]]):
-            days = np.flatnonzero(self.month == month)
-            pool = similar[:, days]
+        for month in np.unique(self.month[start:]):
+            in_month = np.flatnonzero(self.month == month)
+            pool = similar[:, in_month]
             if not pool.any():
                 continue
-            cuts = np.quantile(volatility[:, days][pool], np.arange(1, VOLATILITY_GROUPS) / VOLATILITY_GROUPS)
-            self.group[:, days] = np.where(pool, np.searchsorted(cuts, volatility[:, days]) + 1, 0)
+            cuts = np.quantile(volatility[:, in_month][pool], np.arange(1, VOLATILITY_GROUPS) / VOLATILITY_GROUPS)
+            self.group[:, in_month] = np.where(pool, np.searchsorted(cuts, volatility[:, in_month]) + 1, 0)
             mine = self.month[self.real["signal"]] == month
             self.real_group[mine] = 1 + np.searchsorted(
                 cuts, volatility[self.real["asset"][mine], self.real["signal"][mine]])
@@ -124,9 +140,12 @@ class RandomEntry:
         return entries
 
     def _cluster(self, day: int, matched: bool):
-        """Trades of one signal day, by pool, and the days of the month that can host them all."""
+        """Trades of one signal day, by pool, and the allowed days that can host them all."""
         rows = np.flatnonzero(self.real["signal"] == day)
-        days = np.flatnonzero(self.month == self.month[day])
+        if self.days == "month":
+            days = np.flatnonzero(self.month == self.month[day])
+        else:
+            days = np.arange(day, min(day + (AFTER_DAYS if self.days == "after" else 1), len(self.month)))
         by_group = [(int(g), rows[self.real_group[rows] == g]) for g in np.unique(self.real_group[rows])]
         levels = [by_group, [("any_volatility", rows)], [("any_member", rows)]]
         for level in range(0 if matched else 2, len(levels)):
@@ -135,7 +154,7 @@ class RandomEntry:
             if len(hosts):
                 self.fallback[rows] = level
                 return hosts, levels[level]
-        raise ValueError(f"no day of the month can host the {len(rows)} trades of bar {day}")
+        raise ValueError(f"no allowed day can host the {len(rows)} trades of bar {day}")
 
     def _pool(self, pool, day: int) -> np.ndarray:
         if (pool, day) not in self._coins:
@@ -182,19 +201,25 @@ class RandomEntry:
                 "random": [float(score) for score in random]}
 
 
-def main(n: int = settings.N_PERMUTATIONS) -> dict:
-    panel = load_panel()
+def run_all(panel: Panel, n: int = settings.N_PERMUTATIONS) -> dict[str, dict]:
+    """Run every version and write the results file."""
     start = panel.dates.get_loc(settings.EVAL_START)
     results = {}
-    for name, fill, matched in (("matched", "close", True), ("matched_next_open", "next_open", True),
-                                ("loose", "close", False)):
+    for name, fill, matched, days in VERSIONS:
         trades = simulate(panel, CANDIDATE, fill=fill).trades
-        results[name] = RandomEntry(panel, trades, start, fill, matched).run(n)
-        print(f"{name}: {n} draws done")
+        results[name] = RandomEntry(panel, trades, start, fill, matched, days).run(n)
     RESULT.write_text(json.dumps(results, allow_nan=False) + "\n", encoding="utf-8")
-    print(f"wrote {RESULT.name}")
     return results
 
 
+def table(results: dict[str, dict]) -> pd.DataFrame:
+    """One row per version, formatted for display."""
+    rows = [{"Random entries": LABELS[name], "Real net PF": f"{r['real']:.3f}",
+             "Median random net PF": f"{r['random_median']:.3f}", "p-value": f"{r['p']:.3f}",
+             "Real average trade": f"{r['real_mean_trade']:+.1%}",
+             "Random average trade": f"{r['random_mean_trade']:+.1%}"} for name, r in results.items()]
+    return pd.DataFrame(rows)
+
+
 if __name__ == "__main__":
-    main()
+    print(table(run_all(load_panel())).to_string(index=False))

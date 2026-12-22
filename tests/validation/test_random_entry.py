@@ -110,6 +110,20 @@ def test_scores_and_p_value(panel, real):
     json.dumps(result, allow_nan=False)
 
 
+@pytest.mark.parametrize("days, earliest, latest", [("same_day", 0, 0), ("after", 0, 29)])
+def test_draws_without_hindsight(panel, real, days, earliest, latest):
+    trades = _every_tenth_day(real["close"])    # few enough to leave free coins on each day
+    test = random_entry.RandomEntry(panel, trades, start=100, days=days)
+    shifts = np.concatenate([test.draw(np.random.default_rng([3, i]))["signal"] - test.real["signal"]
+                             for i in range(1, 101)])
+    assert shifts.min() == earliest and shifts.max() == latest
+
+
+def test_unknown_days_are_refused(panel, real):
+    with pytest.raises(ValueError, match="days"):
+        random_entry.RandomEntry(panel, real["close"], start=100, days="week")
+
+
 def test_mean_trade_is_the_price_move_less_both_sides_of_cost():
     frame = _walk(1)
     panel = panel_of(frame, _walk(2))

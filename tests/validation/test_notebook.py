@@ -4,7 +4,7 @@ import nbformat
 import numpy as np
 import pytest
 
-from validation import settings
+from validation import random_entry, settings
 from validation.gates import evaluate_gates, verdict
 from validation.mcpt import MODES, quasi_p
 
@@ -59,7 +59,7 @@ def test_notebook_is_executed_and_complete():
     text = "\n".join(c.source for c in nb.cells if c.cell_type == "markdown")
     for h in ("Spec vs engine", "Universe", "Costs", "Equity curves", "Price path overlays",
               "In-sample permutation test", "Walk-forward permutation test",
-              "Candidate selection summary", "Code audit", "Verdict"):
+              "Candidate selection summary", "Code audit", "Verdict", "Follow-up: random-entry test"):
         assert f"## {h}" in text
 
 
@@ -73,6 +73,17 @@ def test_summary_is_consistent(summary):
         assert len(permuted) == settings.N_PERMUTATIONS
         assert quasi_p(test["real"]["net_pf"], permuted) == inputs[f"{mode}_mcpt_p"]
     assert len(summary["candidates"]) == settings.N_TRIALS
+
+
+def test_random_entry_results_are_consistent():
+    with open("results/random_entry_test.json", encoding="utf-8") as file:
+        results = json.load(file)
+    assert list(results) == [name for name, *_ in random_entry.VERSIONS]
+    for result in results.values():
+        assert len(result["random"]) == settings.N_PERMUTATIONS
+        assert quasi_p(result["real"], np.array(result["random"])) == result["p"]
+    with open("README.md", encoding="utf-8") as file:
+        assert f"p = {results['matched']['p']:.2f}" in file.read()
 
 
 def test_notebook_states_the_summary_verdict(summary):
