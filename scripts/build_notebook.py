@@ -157,7 +157,9 @@ display(Markdown(f"All prices and volumes together take {size / 1e6:.0f} MB of m
 
 **How leakage is kept out.** A training trade that overlaps a test block is dropped whole, and so is every trade in the 120 days after it (the embargo). No verdict rests on a single train/test split.
 
-The in-sample curve is chosen and scored on the same days, so it is the flattering view. The grey CPCV paths are chosen on other days than they are scored on. Curves are cumulative log returns: -0.69 means half the money is gone, +0.69 means it doubled.
+The in-sample curve is chosen and scored on the same days. The grey CPCV paths are chosen on other days than they are scored on. In-sample is normally the flattering view, but here it is not: every CPCV path ends higher. The note under the chart explains why.
+
+Curves are cumulative log returns: -0.69 means half the money is gone, +0.69 means it doubled.
 '''),
 ("code", '''
 backtests = report.run_backtests(panel)
@@ -166,6 +168,29 @@ from_start, from_anchor = slice(backtests.start, None), slice(backtests.anchor, 
 display(plots.in_sample_equity(
     panel.dates[from_start], backtests.ensemble_net[from_start], backtests.ensemble_gross[from_start],
     backtests.cpcv_paths[:, from_start]))
+
+checks = report.diagnostics_after_result(panel, backtests)
+mixes, share = checks["net_pf_by_all_four_share"], checks["all_four_share"]
+in_sample, cpcv_median = backtests.rows["net_pf"][["Selected ensemble, in-sample", "CPCV, median of 9 paths"]]
+seeds = checks["other_seeds"]
+gaps = np.subtract(seeds["cpcv_median_net_pf"], seeds["in_sample_net_pf"])
+display(Markdown(
+    f"**Why CPCV beats in-sample here.** The in-sample net profit factor is {in_sample:.3f} and the median CPCV "
+    f"path has {cpcv_median:.3f}.\\n\\n"
+    f"- *A few percent of the money decides the score.* Candidates with all four setups swing about "
+    f"{checks['all_four_daily_swing_ratio']:.0f} times as much per day as the others, and they lose. A fixed mix "
+    f"with {', '.join(mixes)} in that group scores {', '.join(f'{v:.3f}' for v in mixes.values())}. "
+    f"The in-sample choice gave it {share['in_sample']:.1%}, the CPCV choices {share['cpcv_mean']:.1%} on average.\\n"
+    f"- *The choice does not aim at this score.* It picks the best median over five folds, not the best profit "
+    f"factor over all days, so the in-sample mix need not score best.\\n"
+    f"- *Part of the gap is unexplained.* Holding the average CPCV mix all the time gives only "
+    f"{checks['net_pf_of_mean_cpcv_weights']:.3f}. The gap of {cpcv_median - in_sample:+.3f} is within the range "
+    f"for other random seeds ({gaps.min():+.3f} to {gaps.max():+.3f}); CPCV was ahead in "
+    f"{(gaps > 0).sum()} of {len(gaps)}.\\n\\n"
+    f"The table repeats both with 100 other seeds, which change only the random draws in the selection: "
+    f"`{seeds['seeds']}`. The test itself uses k = 1. These checks were made after the result and are not part of "
+    f"any gate."))
+show(report.seed_table(backtests, checks))
 '''),
 ("text", '''
 The walk-forward curve starts in January 2022. Every 90 days it chooses again using only the two years before. This is the closest to what a trader would have experienced.
@@ -349,11 +374,30 @@ The gates were fixed before any result existed and were not changed afterwards. 
 '''),
 ("code", '''
 show(report.gate_table(gates))
-report.write_summary(backtests, tests)
+report.write_summary(backtests, tests, checks)
 display(Markdown(f"# {verdict(gates)}\\n\\n{gates['passed'].sum()} of {len(gates)} gates passed."))
 '''),
 ("text", '''
 @@VERDICT@@
+'''),
+("code", '''
+early, late = (np.array(v) for v in checks["cpcv_path_net_pf"].values())
+refits, splits = (np.array(v) for v in checks["eligible_outside_all_four"].values())
+others = np.array(seeds["cpcv_median_net_pf"])
+display(Markdown(
+    f"**The gate that passed is fragile.** The median CPCV path has a net profit factor of {np.median(early):.3f} in "
+    f"the 2020-2021 bull market, but {np.median(late):.3f} from 2022 on, when only {(late > 1).sum()} of {len(late)} "
+    f"paths stay above 1.\\n\\n"
+    f"CPCV also has an easier job than the walk-forward. It learns from later years, which a trader cannot do. And it "
+    f"trains on up to eight of the ten blocks instead of two years, so the classic breakout reaches the 30-trade "
+    f"minimum: at least {splits.min()} of the 36 candidates outside \\"all four\\" do in every CPCV split, but none "
+    f"does in {(refits == 0).sum()} of {len(refits)} walk-forward refits.\\n\\n"
+    f"The pass also depends a little on the random draws in the selection: this gate fails with {(~(others > 1)).sum()} of the "
+    f"{len(others)} other seeds in the table under Equity curves. These checks were made after the result, are not "
+    f"part of any gate, and do not change the verdict."))
+'''),
+("text", '''
+@@NOT@@
 '''),
 ]
 
@@ -372,7 +416,7 @@ Most of the weight goes to candidates that use all four setups. The classic brea
 
 **A weak spot of this test.** The setups react to shuffling in opposite ways. The classic breakout needs a run of quiet days, and shuffling breaks such runs up, so it fires far less often. With so few trades it often cannot be chosen on shuffled prices. The test therefore says a lot about the whole search and little about the classic breakout alone.
 
-**Why the rebuilt score differs.** Rebuilding changes prices only in the 14th digit, but a few exact ties then fall the other way. That can hand one of the 20 selection rounds to another candidate, which moves 5% of the money. The score is that sensitive; the gate result is not.
+**Why the rebuilt score differs.** Rebuilding changes prices only in the 14th digit, but a few exact ties then fall the other way. That can hand one of the 20 selection rounds to another candidate, which moves 5% of the money. The in-sample score is that sensitive, but the in-sample gate fails either way. This says nothing about the other gates.
 """,
 "WF": """
 **Reading.** The real walk-forward did worse than every one of the 1,000 shuffled ones. That is unusual enough to look for a bug, and none was found: the rebuilt prices give nearly the same score, and the cause is visible in the data. After an entry signal, coins tend to fall behind the market the next day. On shuffled prices they hardly do. The setups buy short-term spikes that then fade.
@@ -390,8 +434,8 @@ DSR is strict here, because the wide difference between the two groups raises th
 "VERDICT": """
 **What this means.** On Binance spot, with these exits and costs, there is no evidence that CQ Breakout has an edge. The version a trader would have ended up with, choosing only from past data, lost nearly all its money.
 
-**The gate that passed.** The median CPCV path made a small profit. CPCV includes the 2020-2021 bull market and lets the choice learn from later years, which a trader cannot do.
-
+""",
+"NOT": """
 **What it does not mean.** The classic breakout alone is not proven worthless. It has too few trades to tell. A fair test of it would need new data or more markets, with the rules fixed beforehand.
 
 The gates were not adjusted after seeing these results.

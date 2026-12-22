@@ -4,7 +4,12 @@ Nothing here is part of a permutation score, so editing it keeps the finished pe
 """
 
 import json
+import multiprocessing
+import os
+import warnings
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -36,6 +41,10 @@ GATE_NAMES = {
 }
 SIGNS = {"at least": "≥", "at most": "≤", "below": "<", "above": ">"}
 MEASURES = ("psr", "dsr", "net_pf", "gross_pf", "net_return", "max_drawdown")
+
+
+# Last element of the selection seeds [SEED, number, k]. The results use k = 1.
+OTHER_SEEDS = range(2, 102)
 
 
 class MissingCache(RuntimeError):
@@ -225,6 +234,120 @@ def gate_inputs(backtests: Backtests, tests: dict[str, PermutationTest]) -> dict
             "wf_net_pf": float(np.min(fills.to_numpy()))}     # min of the array keeps a NaN
 
 
+# --- checks made after the result, outside the gates --------------------------
+
+@dataclass(frozen=True)
+class _Draws:
+    """What the in-sample and CPCV selections share, whatever their bagging seed."""
+
+    returns: np.ndarray         # simple net returns, days x candidates
+    rate: float
+    whole: tuple                # training matrix and trade counts of the in-sample selection
+    blocks: list[tuple[int, int]]
+    splits: list[tuple[int, ...]]
+    training: list[tuple]       # the same for each CPCV split
+
+
+_draws: _Draws | None = None    # inherited by forked workers
+
+
+def _draws_of(sims: list, panel: Panel, start: int) -> _Draws:
+    blocks = [(int(b[0]), int(b[-1])) for b in
+              np.array_split(np.arange(start, len(panel.dates)), settings.CPCV_BLOCKS)]
+    splits = list(combinations(range(settings.CPCV_BLOCKS), settings.CPCV_TEST_BLOCKS))
+    return _Draws(returns=np.expm1(np.column_stack([sim.net for sim in sims])), rate=_cost_rate(sims),
+                  whole=training_matrix(sims, panel, [], start=start), blocks=blocks, splits=splits,
+                  training=[training_matrix(sims, panel, [blocks[b] for b in split], start=start)
+                            for split in splits])
+
+
+def _held(draws: _Draws, weights: np.ndarray) -> np.ndarray:
+    """Net log returns of fixed `weights` over all evaluated days."""
+    return _hold(draws.returns, [(draws.blocks[0][0], draws.blocks[-1][1])], weights[None], draws.rate)
+
+
+def _cpcv_weights(draws: _Draws, k: int) -> np.ndarray:
+    """Weights of the CPCV paths (path, block, candidate) for seeds ending in `k`, as `selection.cpcv` sets them."""
+    tests = [[] for _ in draws.blocks]
+    for number, (split, training) in enumerate(zip(draws.splits, draws.training)):
+        chosen = select_weights(*training, [settings.SEED, number, k])
+        for block in split:
+            tests[block].append(chosen)
+    return np.array(tests).swapaxes(0, 1)
+
+
+def _seed_scores(k: int) -> tuple[float, float]:
+    """In-sample net profit factor and median CPCV path one, for seeds ending in `k`."""
+    in_sample = _held(_draws, select_weights(*_draws.whole, [settings.SEED, 0, k]))
+    paths = [_hold(_draws.returns, _draws.blocks, path, _draws.rate) for path in _cpcv_weights(_draws, k)]
+    return metrics.profit_factor(in_sample), float(np.median([metrics.profit_factor(p) for p in paths]))
+
+
+def diagnostics_after_result(panel: Panel, backtests: Backtests, workers: int = 4) -> dict:
+    """Why CPCV scored above in-sample, and how firm the CPCV gate is.
+
+    Added after the results were known. No gate uses it.
+    """
+    global _draws
+    start, anchor = backtests.start, backtests.anchor
+    sims = simulate_grid(panel)
+    draws = _draws_of(sims, panel, start)
+    all_four = np.array([cand.setups == settings.ALL_SETUPS for cand in settings.GRID])
+    group_returns = [draws.returns[start:, group].mean(axis=1) for group in (all_four, ~all_four)]
+    mixes = {share: np.where(all_four, share / all_four.sum(), (1 - share) / (~all_four).sum())
+             for share in (0.0, 0.05, 0.10)}
+    weights = _cpcv_weights(draws, 1)
+    average = weights.mean(axis=(0, 1))
+
+    def eligible(counts):       # candidates outside "all four" with enough training trades
+        return int(np.sum(counts[~all_four] >= settings.MIN_TRADES))
+
+    last = len(panel.dates) - 1
+    refits = [eligible(training_matrix(sims, panel, [(i, last)], embargo=0, start=i - settings.WF_TRAIN_DAYS)[1])
+              for i in range(anchor, last + 1, settings.WF_STEP_DAYS)]
+
+    _draws = draws
+    try:
+        with warnings.catch_warnings():
+            # The parent's other threads are idle library pools, as in mcpt.run_mcpt
+            warnings.filterwarnings("ignore", ".*multi-threaded", DeprecationWarning)
+            with ProcessPoolExecutor(workers, multiprocessing.get_context("fork"),
+                                     initializer=mcpt._start_worker, initargs=(os.getpid(),)) as pool:
+                scores = list(pool.map(_seed_scores, OTHER_SEEDS))
+    finally:
+        _draws = None
+
+    return {
+        "all_four_daily_swing_ratio": float(np.std(group_returns[0]) / np.std(group_returns[1])),
+        "net_pf_by_all_four_share": {f"{share:.0%}": metrics.profit_factor(_held(draws, mix))
+                                     for share, mix in mixes.items()},
+        "all_four_share": {"in_sample": float(backtests.ensemble_weights[all_four].sum()),
+                           "cpcv_mean": float(average[all_four].sum())},
+        "net_pf_of_mean_cpcv_weights": metrics.profit_factor(_held(draws, average)),
+        "cpcv_path_net_pf": {"before_anchor": [metrics.profit_factor(p[start:anchor]) for p in backtests.cpcv_paths],
+                             "from_anchor": [metrics.profit_factor(p[anchor:]) for p in backtests.cpcv_paths]},
+        "eligible_outside_all_four": {"walk_forward_refits": refits,
+                                      "cpcv_splits": [eligible(counts) for _, counts in draws.training]},
+        "other_seeds": {"seeds": f"[{settings.SEED}, split number, k] for k = {OTHER_SEEDS[0]} to {OTHER_SEEDS[-1]}",
+                        "in_sample_net_pf": [score[0] for score in scores],
+                        "cpcv_median_net_pf": [score[1] for score in scores]},
+    }
+
+
+def seed_table(backtests: Backtests, diagnostics: dict) -> pd.DataFrame:
+    """The two scores with the frozen seed and over the other seeds, formatted for display."""
+    seeds, limit = diagnostics["other_seeds"], settings.GATES["cpcv_median_pf"]
+    rows = []
+    for name, row, key in (("In-sample ensemble", "Selected ensemble, in-sample", "in_sample_net_pf"),
+                           ("Median CPCV path", "CPCV, median of 9 paths", "cpcv_median_net_pf")):
+        other = np.array(seeds[key])
+        rows.append((name, backtests.rows.loc[row, "net_pf"], other.min(), np.median(other), other.max(),
+                     f"{np.sum(~(other > limit))} of {len(other)}"))
+    table = pd.DataFrame(rows, columns=["Net profit factor", "This test", "Lowest", "Median", "Highest",
+                                        "Seeds at or below 1"])
+    return table.map(lambda v: v if isinstance(v, str) else f"{v:.3f}")
+
+
 # --- data description --------------------------------------------------------
 
 def members_per_year(panel: Panel) -> pd.DataFrame:
@@ -341,7 +464,8 @@ def _plain(value):
     return None if isinstance(value, float) and np.isnan(value) else value
 
 
-def write_summary(backtests: Backtests, tests: dict[str, PermutationTest], path: Path = SUMMARY_PATH) -> None:
+def write_summary(backtests: Backtests, tests: dict[str, PermutationTest], diagnostics: dict,
+                  path: Path = SUMMARY_PATH) -> None:
     """Write the gates, tables and all permuted scores as JSON, one line per top-level key."""
     inputs = gate_inputs(backtests, tests)
     gates = evaluate_gates(inputs)
@@ -354,6 +478,7 @@ def write_summary(backtests: Backtests, tests: dict[str, PermutationTest], path:
         "candidates": backtests.candidates.to_dict("records"),
         "permutation_tests": {mode: {"real": test.real, "permuted": test.permuted.to_dict("list")}
                               for mode, test in tests.items()},
+        "diagnostics_after_result": diagnostics,
     }
     lines = [f"{json.dumps(key)}: {json.dumps(_plain(value), allow_nan=False)}" for key, value in summary.items()]
     path.write_text("{\n" + ",\n".join(lines) + "\n}\n", encoding="utf-8")
