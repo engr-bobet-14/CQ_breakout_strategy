@@ -428,6 +428,38 @@ id,timestamp,symbol,side,quantity,exec_price,wap,gross_value,pnl,accum_pnl,sella
 
 ---
 
+## Validation
+
+**Verdict: REJECT.** Tested on every liquid Binance spot USDT coin, delisted ones included, from 2020 to November 2026, the breakout strategy passed 1 of 7 gates. It needs all of them. The gates were fixed before any result existed.
+
+| Gate | Value | Needed | Result |
+|---|---|---|---|
+| PSR (walk-forward) | 0.0002 | ≥ 0.95 | FAIL |
+| DSR (walk-forward, 54 trials) | 0.0000 | ≥ 0.95 | FAIL |
+| PBO (54 candidates) | 0.3465 | ≤ 0.2 | FAIL |
+| In-sample permutation p-value | 0.4715 | < 0.01 | FAIL |
+| Walk-forward permutation p-value | 1.0000 | < 0.01 | FAIL |
+| Median CPCV path net profit factor | 1.0773 | > 1 | pass |
+| Walk-forward net profit factor, worse of the two fills | 0.7666 | > 1 | FAIL |
+
+[`notebooks/cq_breakout_validation.ipynb`](notebooks/cq_breakout_validation.ipynb) explains the terms and shows the data, assumptions, charts, code audit and limits. It can be read without running anything. The gate inputs, result tables and all permuted scores are in `results/cq_validation_summary.json`.
+
+For this test, the 20-day time exit, the partial sale and the EMA10 exit are switched off in the `exit` section of `config.json`. Set the three switches to `true` to get them back.
+
+To run it again (Python 3.13, about 20 minutes on 4 cores):
+
+```bash
+pip install -r requirements-validation.txt
+python -m validation.universe      # download the prices, about 50 MB on disk
+python -m validation.mcpt is       # 1,000 in-sample permutations
+python -m validation.mcpt wf       # 1,000 walk-forward permutations
+python scripts/build_notebook.py   # run the notebook and rewrite the summary
+```
+
+A stopped permutation run continues where it left off.
+
+---
+
 ## Configuration
 
 All strategy parameters are centralized in `config.json`:

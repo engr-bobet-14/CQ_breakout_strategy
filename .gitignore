@@ -36,6 +36,7 @@ ENV/
 # Jupyter
 .ipynb_checkpoints/
 *.ipynb
+!notebooks/cq_breakout_validation.ipynb
 
 # Data cache
 data/cache/
