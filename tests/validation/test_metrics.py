@@ -7,7 +7,7 @@ import pytest
 from scipy import stats
 
 from validation.metrics import (dsr, expected_max_sharpe, max_drawdown, pbo,
-                                profit_factor, psr, sharpe)
+                                profit_factor, profit_factor_of_sums, psr, sharpe)
 
 
 def noise(seed: int, shape=(400,)) -> np.ndarray:
@@ -26,6 +26,11 @@ def test_profit_factor_only_losses_nan_days_and_cap():
     assert np.isnan(profit_factor(np.array([np.nan, 0])))
     assert profit_factor(np.array([np.nan, .02, -.01, np.nan])) == pytest.approx(2)
     assert profit_factor(np.array([1.0, -.001])) == 10.0
+
+
+def test_profit_factor_of_sums():
+    pf = profit_factor_of_sums(np.array([[.02, 0, .03], [0, 5, 0]]), np.array([[.01, .01, 0], [0, .1, .2]]))
+    np.testing.assert_array_equal(pf, [[2, 0, 10], [np.nan, 10, 0]])
 
 
 def test_psr_known_values():                             # kurt is non-excess

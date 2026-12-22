@@ -49,6 +49,6 @@ def _synth(seed: int, n: int = 540) -> pd.DataFrame:
     )
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def synth():
     return _synth

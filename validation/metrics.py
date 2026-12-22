@@ -12,13 +12,16 @@ from scipy import stats
 from validation.settings import PBO_BLOCKS, PROFIT_FACTOR_CAP
 
 
+def profit_factor_of_sums(gain, loss) -> np.ndarray:
+    """Gains over losses, elementwise and capped, whatever the sign of `loss`. NaN if both are zero."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.minimum(gain / np.abs(loss), PROFIT_FACTOR_CAP)
+
+
 def profit_factor(r: np.ndarray) -> float:
     """Sum of gains over sum of losses, capped. NaN if there are neither."""
-    gain = r[r > 0].sum()     # NaN fails both comparisons
-    loss = -r[r < 0].sum()
-    if loss == 0:
-        return PROFIT_FACTOR_CAP if gain > 0 else np.nan
-    return min(float(gain / loss), PROFIT_FACTOR_CAP)
+    # NaN days fail both comparisons
+    return float(profit_factor_of_sums(r[r > 0].sum(), r[r < 0].sum()))
 
 
 def max_drawdown(log_r: np.ndarray) -> float:

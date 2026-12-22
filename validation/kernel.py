@@ -68,6 +68,7 @@ class Sim:
     n_open: np.ndarray          # positions held over each day
     trade_days: np.ndarray      # each trade's net simple return on days t0..t1, end to end
     offsets: np.ndarray         # where each trade starts in trade_days
+    cost_rate: float            # ordinary fee plus slippage per side
 
 
 @njit(cache=True, nogil=True)
@@ -261,6 +262,7 @@ def simulate(panel: Panel, cand: settings.Candidate, fill: str = "close",
     elif prepared.panel is not panel:
         raise ValueError("prepared belongs to another panel")
     p, next_open = prepared, int(fill == "next_open")
+    cost_rate = settings.TAKER_FEE + slippage
 
     signal = _signals(p.member, p.rvol, p.prior_surge, p.consolidation_days,
                       p.classic, p.pullback, p.volume_surge, p.momentum,
@@ -271,13 +273,22 @@ def simulate(panel: Panel, cand: settings.Candidate, fill: str = "close",
                                          p.stop, p.exit_ema, next_open)
     n_open, gross, trade_days, offsets = _account(
         asset, t0, t1, reason, p.last, p.open, p.close, next_open, settings.MIN_SLOTS,
-        settings.TAKER_FEE + slippage, settings.TAKER_FEE + settings.DELIST_SLIPPAGE)
+        cost_rate, settings.TAKER_FEE + settings.DELIST_SLIPPAGE)
 
     trades = np.empty(len(asset), dtype=TRADE_DTYPE)
     trades["asset"], trades["t0"], trades["t1"], trades["reason"] = asset, t0, t1, REASONS[reason]
     net = _sum_trades(trade_days, offsets, t0, np.ones(len(asset), dtype=np.bool_), len(gross))
     return Sim(trades=trades, gross=np.log1p(gross), net=np.log1p(net), n_open=n_open,
-               trade_days=trade_days, offsets=offsets)
+               trade_days=trade_days, offsets=offsets, cost_rate=cost_rate)
+
+
+def clear_of(sim: Sim, windows: list[tuple[int, int]]) -> np.ndarray:
+    """Which trades have a [t0, t1] that touches no window (ends inclusive)."""
+    t0, t1 = sim.trades["t0"], sim.trades["t1"]
+    keep = np.ones(len(t0), dtype=np.bool_)
+    for start, end in windows:
+        keep &= (t1 < start) | (t0 > end)
+    return keep
 
 
 def net_excluding(sim: Sim, panel: Panel, windows: list[tuple[int, int]]) -> np.ndarray:
@@ -286,8 +297,5 @@ def net_excluding(sim: Sim, panel: Panel, windows: list[tuple[int, int]]) -> np.
     The other trades keep their weights and costs. They are summed afresh rather than
     subtracting the dropped ones, so days with no trade left are exactly zero.
     """
-    t0, t1 = np.ascontiguousarray(sim.trades["t0"]), sim.trades["t1"]
-    keep = np.ones(len(t0), dtype=np.bool_)
-    for start, end in windows:
-        keep &= (t1 < start) | (t0 > end)
-    return np.log1p(_sum_trades(sim.trade_days, sim.offsets, t0, keep, len(panel.dates)))
+    t0 = np.ascontiguousarray(sim.trades["t0"])
+    return np.log1p(_sum_trades(sim.trade_days, sim.offsets, t0, clear_of(sim, windows), len(panel.dates)))
