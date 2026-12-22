@@ -77,7 +77,7 @@ What was tested: exit when `low <= stop`, with the stop at the signal close minu
 
 **Ranking.** On the first day of each month, coins are ranked by median daily quote volume (in USDT) over the previous 30 days. A coin needs at least $1,000,000 of that volume and 100 earlier bars. The top 500 are kept for the month. Only earlier days are used. A coin that drops out gives no new entries, but an open position runs to its normal exit.
 
-**Why 500 never limits anything.** Binance has never had 500 coins passing these filters at once. The table below shows the largest month of each year. So "top 500" here means every coin that passes.
+**Why 500 never limits anything.** Binance has never had 500 coins passing these filters at once; the table below shows the largest month of each year. What limits the universe is the $1,000,000 volume floor. That floor was this project's choice, not part of the spec. So "top 500" here means every coin that passes it.
 
 **Left out.** The archive listed 794 USDT pairs on 2026-12-22:
 
@@ -89,6 +89,8 @@ What was tested: exit when `low <= stop`, with the stop at the signal close minu
 | Tokenised stocks | 119 |
 | No daily files up to November 2026 | 5 |
 | **Eligible coins** | **589** |
+
+Tokenised stocks are recognised by name: the coin's code ends in B and its first data is from 2026. A genuine coin that fits this rule would be left out by mistake.
 
 **Delisted coins are kept** up to their last trading day, so the test is not limited to survivors. A position still open on a coin's last day is sold with 5% slippage.
 '''),
@@ -145,7 +147,7 @@ display(Markdown(f"All prices and volumes together take {size / 1e6:.0f} MB of m
 
 **Fills.** The main run buys and sells at the close of the bar that gives the signal, like the engine. That is slightly optimistic, so a second run fills at the next day's open. Both must pass.
 
-**Position size.** Long only. Each open position gets 1 / max(number of open positions, 20) of the account, so exposure never exceeds 100%. Changes in that weight are charged too.
+**Position size.** Long only. Each open position gets 1 / max(number of open positions, 20) of the account, so exposure never exceeds 100%. Changes in that weight are charged too. The small trades that keep a position at its weight while prices move are not (see the end of the Code audit).
 '''),
 
 ("text", '''
@@ -179,7 +181,7 @@ display(Markdown(
     f"path has {cpcv_median:.3f}.\\n\\n"
     f"- *A few percent of the money decides the score.* Candidates with all four setups swing about "
     f"{checks['all_four_daily_swing_ratio']:.0f} times as much per day as the others, and they lose. A fixed mix "
-    f"with {', '.join(mixes)} in that group scores {', '.join(f'{v:.3f}' for v in mixes.values())}. "
+    f"with {', '.join(mixes)} in that group (equal weights within each group) scores {', '.join(f'{v:.3f}' for v in mixes.values())}. "
     f"The in-sample choice gave it {share['in_sample']:.1%}, the CPCV choices {share['cpcv_mean']:.1%} on average.\\n"
     f"- *The choice does not aim at this score.* It picks the best median over five folds, not the best profit "
     f"factor over all days, so the in-sample mix need not score best.\\n"
@@ -193,7 +195,9 @@ display(Markdown(
 show(report.seed_table(backtests, checks))
 '''),
 ("text", '''
-The walk-forward curve starts in January 2022. Every 90 days it chooses again using only the two years before. This is the closest to what a trader would have experienced.
+The walk-forward curve starts in January 2022. Every 90 days it chooses again using only the two years before.
+
+It has no rule for stopping. It takes the best candidates even if they lost money in those two years, and holds cash only when no candidate has 30 training trades and a score. A trader might have stopped instead. The second table under the chart shows what that would have changed.
 '''),
 ("code", '''
 display(plots.walk_forward_equity(
@@ -201,6 +205,16 @@ display(plots.walk_forward_equity(
 show(report.setup_weights(backtests))
 all_in, refits = report.refits_all_in(backtests, "all four")
 display(Markdown(f"In {all_in} of {refits} refits, all the weight went to candidates that use all four setups."))
+
+cash = checks["walk_forward_cash_rules"]
+reported, *waiting = cash["results"]
+show(report.cash_table(checks))
+display(Markdown(
+    f"**Would waiting in cash have helped?** In {cash['refits_with_training_loss']} of {refits} refits the chosen mix "
+    f"had lost money in its own training years, and it was traded anyway. With two rules that can wait in cash, the "
+    f"net return is "
+    f"{' and '.join(f'{rule["net_return"]:+.1%}' for rule in waiting)} instead of {reported['net_return']:+.1%}. "
+    f"These rules were added after the result and are not part of any gate."))
 '''),
 ("text", '''
 @@WALK@@
@@ -321,10 +335,12 @@ display(Markdown(
 | File | Function | Change |
 |---|---|---|
 | `risk/risk_manager.py` | `check_scale_out`, `check_time_based_exit`, `check_ema_exit` | Each reads an on/off switch. Without the switch in the config, the old behaviour stays. |
-| `config.json` | `exit` section | `scale_out_enabled`, `time_exit_enabled` and `ema10_exit_after_scale_enabled` set to `false`. This also changes what `main.py` does by default. |
+| `config.json` | `exit` section | `scale_out_enabled`, `time_exit_enabled` and `ema10_exit_after_scale_enabled` set to `false`. This also changes what `main.py` does by default, for breakout **and episodic pivot** trades: both use the same exit code and settings. |
 | `strategies/breakout.py` | `detect_classic_breakout` | Tight-day counter repaired |
 | `backtest/engine.py` | `_simulate` | Equity curve repaired |
-| `requirements-validation.txt`, `.gitignore`, `README.md` | | Packages for this work, notebook kept in git, short Validation section |
+| `backtest/performance.py` | `print_strategy_summary` | Printed stop and exit rules corrected; no calculation changed |
+| `README.md`, `docs/strategy-architecture.*`, comments in `config.py` and `risk/risk_manager.py` | | Exit rules described as they now are; Validation section added |
+| `requirements-validation.txt`, `.gitignore` | | Exact package versions for this work, notebook kept in git |
 
 New: the `validation/` package (`settings`, `universe`, `panel`, `kernel`, `permute`, `metrics`, `selection`, `mcpt`, `gates`, `report`, `plots`), `scripts/build_notebook.py` and `tests/`.
 
@@ -350,13 +366,13 @@ Yes, on trades. The repo engine is too slow for thousands of runs, so a compiled
 ### Not simulated
 
 - The engine's 5% random missed fills, its permanent halt after 4 losses in a row, and its 20% drawdown stop.
-- The engine's position sizing (risk per trade, at most 4 positions). This test uses the equal weights described under Costs.
+- The engine's position sizing (1.5% risk per trade, at most 25% of cash per position). This test uses the equal weights described under Costs. The limit of 4 positions in `config.json` is not a difference: the engine never enforces it. It tests each ticker on its own, one position at a time.
 - Order book depth. A fixed slippage is assumed, even for small coins.
 
 ### Limits of this test
 
 - The strategy's rules have no fitted parameters. Purged K-Fold and CPCV therefore only affect which candidates win, not the signals.
-- The 120-day embargo leaves roughly 1% of leakage in CPCV, because moving averages and open positions have a long memory. The walk-forward has no such problem, as it never trains on later days.
+- The 120-day embargo leaves a small residue of leakage in CPCV, because moving averages and open positions have a long memory. The walk-forward has no such problem, as it never trains on later days.
 - 54 trials are counted. Any tuning by the repo's author before this is unknown and not counted, so the true DSR is most likely lower.
 - Many candidates are near copies: with all four setups, surge and tight days barely matter, and momentum continuation almost never fires. If all candidates perform alike, PBO sits near 0.5 even for a real edge.
 - Shuffling removes volatility clustering (calm and wild periods), which these setups rely on. The trade counts under each permutation test show how much that matters.
@@ -364,7 +380,19 @@ Yes, on trades. The repo engine is too slow for thousands of runs, so a compiled
 - Coins that list or delist during a year have fewer days to shuffle, so in that year they are not in step with the others.
 - The monthly universe is not rebuilt on shuffled prices. The real one is used.
 
-Small choices, all negligible or against the strategy: an exit and new entry in one coin on the same day pays both sides; with next-open fills and more than 20 positions, some exits are slightly overcharged; a coin delisted on the eve of a refit has its forced exit in the training data. In the download, a duplicate date is dropped without a message, and a day later removed from the archive would stay in the cache.
+Small choices that are negligible or count against the strategy: an exit and new entry in one coin on the same day pays both sides; with next-open fills and more than 20 positions, some exits are slightly overcharged; a coin delisted on the eve of a refit has its forced exit in the training data. In the download, a duplicate date is dropped without a message, and a day later removed from the archive would stay in the cache.
+'''),
+("code", '''
+drift = checks["price_drift_cost"]
+charged = drift["positions_and_candidate_weights"]
+display(Markdown(
+    f"**One choice favours the strategy.** Positions and candidate weights go back to their targets every day, and the "
+    f"trades needed for that after prices move are not charged. For the repo's own settings they would cost at most "
+    f"{drift['default_candidate_cost_per_year']:.1%} a year. Charging them, with the same candidates chosen, lowers the "
+    f"median CPCV path from {cpcv_median:.3f} to {charged['cpcv_median_net_pf']:.3f} and the walk-forward from "
+    f"{backtests.rows.loc['Walk-forward, close fill', 'net_pf']:.3f} to {charged['walk_forward_net_pf']:.3f}. "
+    f"No gate result changes. The permutation tests were not repeated with this cost, but they fail by a wide margin. "
+    f"This check was added after the result."))
 '''),
 
 ("text", '''
@@ -374,6 +402,8 @@ The gates were fixed before any result existed and were not changed afterwards. 
 '''),
 ("code", '''
 show(report.gate_table(gates))
+display(Markdown("In one row: the walk-forward with close fills, and PBO for the whole grid."))
+show(report.verdict_table(backtests, gates))
 report.write_summary(backtests, tests, checks)
 display(Markdown(f"# {verdict(gates)}\\n\\n{gates['passed'].sum()} of {len(gates)} gates passed."))
 '''),
@@ -383,7 +413,7 @@ display(Markdown(f"# {verdict(gates)}\\n\\n{gates['passed'].sum()} of {len(gates
 ("code", '''
 early, late = (np.array(v) for v in checks["cpcv_path_net_pf"].values())
 refits, splits = (np.array(v) for v in checks["eligible_outside_all_four"].values())
-others = np.array(seeds["cpcv_median_net_pf"])
+others, review = (np.array(checks[key]["cpcv_median_net_pf"]) for key in ("other_seeds", "reviewer_seeds"))
 display(Markdown(
     f"**The gate that passed is fragile.** The median CPCV path has a net profit factor of {np.median(early):.3f} in "
     f"the 2020-2021 bull market, but {np.median(late):.3f} from 2022 on, when only {(late > 1).sum()} of {len(late)} "
@@ -393,7 +423,8 @@ display(Markdown(
     f"minimum: at least {splits.min()} of the 36 candidates outside \\"all four\\" do in every CPCV split, but none "
     f"does in {(refits == 0).sum()} of {len(refits)} walk-forward refits.\\n\\n"
     f"The pass also depends a little on the random draws in the selection: this gate fails with {(~(others > 1)).sum()} of the "
-    f"{len(others)} other seeds in the table under Equity curves. These checks were made after the result, are not "
+    f"{len(others)} other seeds in the table under Equity curves, and with {(~(review > 1)).sum()} of another "
+    f"{len(review)} that a reviewer tried. These checks were made after the result, are not "
     f"part of any gate, and do not change the verdict."))
 '''),
 ("text", '''
@@ -414,7 +445,7 @@ Most of the weight goes to candidates that use all four setups. The classic brea
 "IS": """
 **Reading.** The real score sits in the middle of the shuffled ones, before and after costs. The search finds nothing on real prices that it does not also find on shuffled ones.
 
-**A weak spot of this test.** The setups react to shuffling in opposite ways. The classic breakout needs a run of quiet days, and shuffling breaks such runs up, so it fires far less often. With so few trades it often cannot be chosen on shuffled prices. The test therefore says a lot about the whole search and little about the classic breakout alone.
+**A weak spot of this test.** The setups react to shuffling in opposite ways. The classic breakout needs a run of quiet days, and shuffling breaks such runs up, so it fires far less often. With so few trades, most of its settings cannot be chosen on shuffled prices. The test therefore says a lot about the whole search and little about the classic breakout alone.
 
 **Why the rebuilt score differs.** Rebuilding changes prices only in the 14th digit, but a few exact ties then fall the other way. That can hand one of the 20 selection rounds to another candidate, which moves 5% of the money. The in-sample score is that sensitive, but the in-sample gate fails either way. This says nothing about the other gates.
 """,
@@ -432,7 +463,7 @@ This last check was added after seeing the result, to explain it. It is not part
 DSR is strict here, because the wide difference between the two groups raises the bar it sets. PSR has no such effect and fails too.
 """,
 "VERDICT": """
-**What this means.** On Binance spot, with these exits and costs, there is no evidence that CQ Breakout has an edge. The version a trader would have ended up with, choosing only from past data, lost nearly all its money.
+**What this means.** On Binance spot, with these exits and costs, there is no evidence that CQ Breakout has an edge. Choosing only from past data, and always staying invested, lost nearly all the money. Two versions that could wait in cash, checked after the result, lost most of it too.
 
 """,
 "NOT": """
@@ -448,13 +479,14 @@ def lead(summary: dict) -> str:
     gates = summary["gates"]
     walk = next(row for row in summary["summary_rows"] if row["name"] == "Walk-forward, close fill")
     result = "lost" if walk["net_return"] < 0 else "made"
+    waiting = summary["diagnostics_after_result"]["walk_forward_cash_rules"]["results"][1:]
     return f"""# CQ Breakout: validation on Binance spot
 
 **{summary['verdict']}**. The strategy passed {sum(gate['passed'] for gate in gates)} of {len(gates)} gates, and it needs all of them.
 
-Choosing settings only from the past and trading them from January 2022 to November 2026, it {result} **{abs(walk['net_return']):.0%}** after costs.
+Choosing settings only from the past and trading them from January 2022 to November 2026, it {result} **{abs(walk['net_return']):.0%}** after costs. This test always stays invested, even after a losing training period. Two versions that could wait in cash, checked after the result, returned {' and '.join(f"{rule['net_return']:+.0%}" for rule in waiting)}.
 
-This notebook shows the data, the assumptions, every test and the audit of the code. Every table and chart is computed by the `validation/` package. To run it again, see "Validation" in the README."""
+This notebook shows the data, the assumptions, every test and the audit of the code. The charts and result tables are computed by the `validation/` package; the tables of terms, assumptions and audit findings are typed text. To run it again, see "Validation" in the README."""
 
 
 def build() -> None:

@@ -18,7 +18,7 @@ from scipy import stats
 
 from validation import mcpt, metrics, settings, universe
 from validation.gates import RULES, evaluate_gates, verdict
-from validation.kernel import simulate
+from validation.kernel import Sim, simulate
 from validation.panel import Panel, load_panel, qa_report
 from validation.permute import apply_orders, draw_orders
 from validation.selection import (_cost_rate, _hold, _seed, cpcv, purged_kfold, select_weights,
@@ -43,8 +43,10 @@ SIGNS = {"at least": "≥", "at most": "≤", "below": "<", "above": ">"}
 MEASURES = ("psr", "dsr", "net_pf", "gross_pf", "net_return", "max_drawdown")
 
 
-# Last element of the selection seeds [SEED, number, k]. The results use k = 1.
-OTHER_SEEDS = range(2, 102)
+# Selection seeds for the checks after the result. The results use [SEED, number, 1].
+OTHER_SEEDS = range(2, 102)     # k in [SEED, number, k]
+REVIEW_SEEDS = range(100)       # k in [REVIEW_SEED, k, number], a reviewer's set
+REVIEW_SEED = 4242
 
 
 class MissingCache(RuntimeError):
@@ -266,25 +268,99 @@ def _held(draws: _Draws, weights: np.ndarray) -> np.ndarray:
     return _hold(draws.returns, [(draws.blocks[0][0], draws.blocks[-1][1])], weights[None], draws.rate)
 
 
-def _cpcv_weights(draws: _Draws, k: int) -> np.ndarray:
-    """Weights of the CPCV paths (path, block, candidate) for seeds ending in `k`, as `selection.cpcv` sets them."""
+def _cpcv_weights(draws: _Draws, before: list[int], after: list[int]) -> np.ndarray:
+    """Weights of the CPCV paths (path, block, candidate), as `selection.cpcv` sets them.
+
+    The seed of a split is `before`, the split's number, then `after`.
+    """
     tests = [[] for _ in draws.blocks]
     for number, (split, training) in enumerate(zip(draws.splits, draws.training)):
-        chosen = select_weights(*training, [settings.SEED, number, k])
+        chosen = select_weights(*training, [*before, number, *after])
         for block in split:
             tests[block].append(chosen)
     return np.array(tests).swapaxes(0, 1)
 
 
-def _seed_scores(k: int) -> tuple[float, float]:
-    """In-sample net profit factor and median CPCV path one, for seeds ending in `k`."""
-    in_sample = _held(_draws, select_weights(*_draws.whole, [settings.SEED, 0, k]))
-    paths = [_hold(_draws.returns, _draws.blocks, path, _draws.rate) for path in _cpcv_weights(_draws, k)]
+def _seed_scores(seed: tuple[list[int], list[int]]) -> tuple[float, float]:
+    """In-sample net profit factor and median CPCV path one, for a `before` and `after` of `_cpcv_weights`."""
+    before, after = seed
+    in_sample = _held(_draws, select_weights(*_draws.whole, [*before, 0, *after]))
+    paths = [_hold(_draws.returns, _draws.blocks, path, _draws.rate) for path in _cpcv_weights(_draws, before, after)]
     return metrics.profit_factor(in_sample), float(np.median([metrics.profit_factor(p) for p in paths]))
 
 
+def _cash_rules(returns: np.ndarray, rate: float, training: list[tuple], blocks: list[tuple[int, int]],
+                weights: np.ndarray) -> dict:
+    """The walk-forward as reported and with two rules that let it wait in cash.
+
+    `training`, `blocks` and `weights` have one entry per refit. The training profit
+    factor of a mix leaves out the cost of switching into it.
+    """
+    mix_pf = np.array([metrics.profit_factor(np.log1p((np.expm1(R) * w).sum(axis=1)))
+                       for (R, _), w in zip(training, weights)])
+    lost = mix_pf < 1
+    profitable = [np.array([metrics.profit_factor(r) > 1 for r in R.T]) for R, _ in training]
+    rules = {
+        "As reported: always the best candidates": weights,
+        "Cash when the chosen mix lost in training": np.where(lost[:, None], 0.0, weights),
+        "Only candidates that made money in training": np.array(
+            [select_weights(R, np.where(ok, counts, 0), _seed(number))
+             for number, ((R, counts), ok) in enumerate(zip(training, profitable))]),
+    }
+    results = []
+    for name, held in rules.items():
+        net = _hold(returns, blocks, held, rate)
+        results.append({"rule": name, "cash_refits": int(np.sum(held.sum(axis=1) == 0)),
+                        "net_pf": metrics.profit_factor(net), "net_return": float(np.expm1(np.nansum(net))),
+                        "psr": _psr(net)})
+    return {"training_pf_of_chosen_mix": mix_pf, "refits_with_training_loss": int(lost.sum()), "results": results}
+
+
+def _drift_cost(sim: Sim, panel: Panel) -> np.ndarray:
+    """Daily cost, close fill, of trading each held position back to its target weight after its price moved.
+
+    An upper bound, because a trade for drift can offset one for a new target weight.
+    """
+    t0, t1, asset = (np.repeat(sim.trades[name], np.diff(sim.offsets)) for name in ("t0", "t1", "asset"))
+    day = t0 + np.arange(len(t0)) - np.repeat(sim.offsets[:-1], np.diff(sim.offsets))
+    kept = (day > t0) & (day < t1)          # sold on t1, so nothing to restore
+    day, asset = day[kept], asset[kept]
+    grown = panel.close[day, asset] / panel.close[day - 1, asset] / np.exp(sim.gross[day])
+    moved = np.abs(grown - 1) / np.maximum(sim.n_open[day], settings.MIN_SLOTS)
+    return sim.cost_rate * np.bincount(day, moved, minlength=len(panel.dates))
+
+
+def _hold_with_drift(returns: np.ndarray, drift: np.ndarray, blocks: list[tuple[int, int]], weights: np.ndarray,
+                     rate: float) -> np.ndarray:
+    """`_hold`, less the candidates' own `drift` cost and that of restoring the candidate weights daily."""
+    net = np.expm1(_hold(returns - drift, blocks, weights, rate))
+    for (first, last), w in zip(blocks, weights):
+        r = returns[first:last + 1]
+        mix = (r * w).sum(axis=1, keepdims=True)
+        net[first:last + 1] -= rate * (w * np.abs((1 + r) / (1 + mix) - 1)).sum(axis=1)
+    return np.log1p(net)
+
+
+def _drift_scores(sims: list[Sim], panel: Panel, draws: _Draws, cpcv_weights: np.ndarray,
+                  walk_blocks: list[tuple[int, int]], walk_weights: np.ndarray) -> dict:
+    """Net profit factors with the cost of price drift charged and the selection unchanged."""
+    drift = np.column_stack([_drift_cost(sim, panel) for sim in sims])
+
+    def scores(hold) -> dict:
+        paths = [metrics.profit_factor(hold(draws.blocks, path)) for path in cpcv_weights]
+        return {"cpcv_median_net_pf": float(np.median(paths)),
+                "walk_forward_net_pf": metrics.profit_factor(hold(walk_blocks, walk_weights))}
+
+    return {
+        "default_candidate_cost_per_year": float(drift[draws.blocks[0][0]:, 0].mean() * 365),
+        "positions_only": scores(lambda *held: _hold(draws.returns - drift, *held, draws.rate)),
+        "positions_and_candidate_weights":
+            scores(lambda *held: _hold_with_drift(draws.returns, drift, *held, draws.rate)),
+    }
+
+
 def diagnostics_after_result(panel: Panel, backtests: Backtests, workers: int = 4) -> dict:
-    """Why CPCV scored above in-sample, and how firm the CPCV gate is.
+    """Why CPCV scored above in-sample, how firm the CPCV gate is, and what cash rules and drift costs change.
 
     Added after the results were known. No gate uses it.
     """
@@ -296,15 +372,17 @@ def diagnostics_after_result(panel: Panel, backtests: Backtests, workers: int = 
     group_returns = [draws.returns[start:, group].mean(axis=1) for group in (all_four, ~all_four)]
     mixes = {share: np.where(all_four, share / all_four.sum(), (1 - share) / (~all_four).sum())
              for share in (0.0, 0.05, 0.10)}
-    weights = _cpcv_weights(draws, 1)
+    weights = _cpcv_weights(draws, [settings.SEED], [1])
     average = weights.mean(axis=(0, 1))
 
     def eligible(counts):       # candidates outside "all four" with enough training trades
         return int(np.sum(counts[~all_four] >= settings.MIN_TRADES))
 
     last = len(panel.dates) - 1
-    refits = [eligible(training_matrix(sims, panel, [(i, last)], embargo=0, start=i - settings.WF_TRAIN_DAYS)[1])
-              for i in range(anchor, last + 1, settings.WF_STEP_DAYS)]
+    refits = range(anchor, last + 1, settings.WF_STEP_DAYS)
+    walk_blocks = [(i, min(i + settings.WF_STEP_DAYS - 1, last)) for i in refits]
+    walk_training = [training_matrix(sims, panel, [(i, last)], embargo=0, start=i - settings.WF_TRAIN_DAYS)
+                     for i in refits]
 
     _draws = draws
     try:
@@ -313,7 +391,8 @@ def diagnostics_after_result(panel: Panel, backtests: Backtests, workers: int = 
             warnings.filterwarnings("ignore", ".*multi-threaded", DeprecationWarning)
             with ProcessPoolExecutor(workers, multiprocessing.get_context("fork"),
                                      initializer=mcpt._start_worker, initargs=(os.getpid(),)) as pool:
-                scores = list(pool.map(_seed_scores, OTHER_SEEDS))
+                scores = list(pool.map(_seed_scores, [([settings.SEED], [k]) for k in OTHER_SEEDS]))
+                review = list(pool.map(_seed_scores, [([REVIEW_SEED, k], []) for k in REVIEW_SEEDS]))
     finally:
         _draws = None
 
@@ -326,12 +405,26 @@ def diagnostics_after_result(panel: Panel, backtests: Backtests, workers: int = 
         "net_pf_of_mean_cpcv_weights": metrics.profit_factor(_held(draws, average)),
         "cpcv_path_net_pf": {"before_anchor": [metrics.profit_factor(p[start:anchor]) for p in backtests.cpcv_paths],
                              "from_anchor": [metrics.profit_factor(p[anchor:]) for p in backtests.cpcv_paths]},
-        "eligible_outside_all_four": {"walk_forward_refits": refits,
+        "eligible_outside_all_four": {"walk_forward_refits": [eligible(counts) for _, counts in walk_training],
                                       "cpcv_splits": [eligible(counts) for _, counts in draws.training]},
         "other_seeds": {"seeds": f"[{settings.SEED}, split number, k] for k = {OTHER_SEEDS[0]} to {OTHER_SEEDS[-1]}",
                         "in_sample_net_pf": [score[0] for score in scores],
                         "cpcv_median_net_pf": [score[1] for score in scores]},
+        "reviewer_seeds": {"seeds": f"[{REVIEW_SEED}, k, split number] for k = {REVIEW_SEEDS[0]} to {REVIEW_SEEDS[-1]}",
+                           "cpcv_median_net_pf": [score[1] for score in review]},
+        "walk_forward_cash_rules": _cash_rules(draws.returns, draws.rate, walk_training, walk_blocks,
+                                               backtests.walk_weights),
+        "price_drift_cost": _drift_scores(sims, panel, draws, weights, walk_blocks, backtests.walk_weights),
     }
+
+
+def cash_table(diagnostics: dict) -> pd.DataFrame:
+    """The walk-forward with and without the cash rules, formatted for display."""
+    table = pd.DataFrame(diagnostics["walk_forward_cash_rules"]["results"])
+    return pd.DataFrame({"Rule": table["rule"], "Refits in cash": table["cash_refits"],
+                         "Net PF": table["net_pf"].map("{:.3f}".format),
+                         "Net return": table["net_return"].map("{:+.1%}".format),
+                         "PSR": table["psr"].map("{:.3f}".format)})
 
 
 def seed_table(backtests: Backtests, diagnostics: dict) -> pd.DataFrame:
@@ -441,6 +534,13 @@ def permutation_table(test: PermutationTest) -> pd.DataFrame:
 def summary_table(backtests: Backtests) -> pd.DataFrame:
     """The rows below the candidates, formatted for display."""
     return pd.DataFrame({"Result": backtests.rows.index, **_measure_columns(backtests.rows)})
+
+
+def verdict_table(backtests: Backtests, gates: pd.DataFrame) -> pd.DataFrame:
+    """The strategy in one row: the walk-forward with close fills, the grid's PBO and the verdict."""
+    row = _measure_columns(backtests.rows.loc[["Walk-forward, close fill"]])
+    return pd.DataFrame({"PSR": row["PSR"], "DSR": row["DSR"], "PBO": f"{backtests.pbo:.3f}",
+                         "Net PF": row["Net PF"], "Max drawdown": row["Max drawdown"], "Verdict": verdict(gates)})
 
 
 def gate_table(gates: pd.DataFrame) -> pd.DataFrame:

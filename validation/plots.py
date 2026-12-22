@@ -87,8 +87,8 @@ def walk_forward_equity(dates: pd.DatetimeIndex, net: np.ndarray, gross: np.ndar
 
 
 def _overlay(axes, dates, real: np.ndarray, permuted: np.ndarray) -> None:
-    axes.plot(dates, np.log(permuted), color=ORANGE, linewidth=1.2, label="Shuffled log close")
-    axes.plot(dates, np.log(real), color=BLUE, linewidth=1.6, label="Real log close")
+    axes.plot(dates, np.log(permuted), color=ORANGE, linewidth=1.2, label="Permutation Log Close")
+    axes.plot(dates, np.log(real), color=BLUE, linewidth=1.6, label="Log Close")
 
 
 @_chart
@@ -96,7 +96,7 @@ def price_overlay(dates: pd.DatetimeIndex, real: np.ndarray, permuted: np.ndarra
     figure, axes = _figure(size=(10, 4.8))
     _overlay(axes, dates, real, permuted)
     axes.set_title(f"{name}: real price and one shuffled price path")
-    axes.set_ylabel("Log close")
+    axes.set_ylabel("Log Close")
     _legend_above(axes)
     return figure
 
@@ -111,7 +111,7 @@ def price_overlays(dates: pd.DatetimeIndex, real: dict[str, np.ndarray], permute
         axes.yaxis.set_major_locator(MaxNLocator(5, steps=[1, 2, 5, 10]))
         axes.set_xlim(dates[0], dates[-1])
     for axes in grid[:, 0]:
-        axes.set_ylabel("Log close")
+        axes.set_ylabel("Log Close")
     handles, labels = grid[0, 0].get_legend_handles_labels()
     figure.legend(handles, labels, loc="outside upper left", ncols=2, fontsize=9.5)
     return figure
