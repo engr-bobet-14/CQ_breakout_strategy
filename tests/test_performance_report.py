@@ -35,7 +35,7 @@ def test_report_shows_the_results_of_the_run(tmp_path):
     assert fields["Total Trades"] == "3"
     assert fields["Win Rate"] == "33.33% (1/3)"
     assert fields["Max Drawdown"] == "-25.00%"
-    assert fields["Avg Trade P&L"] == "$-200.00"
+    assert fields["Avg Trade P&L"] == "$-200.00 (before commission)"
 
 
 def test_backtests_over_different_dates_are_combined(tmp_path):

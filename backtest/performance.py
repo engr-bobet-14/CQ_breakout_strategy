@@ -449,7 +449,7 @@ BACKTEST RESULTS - Christian Qullamaggie Strategy
             pnls = [trade['pnl'] for result in results for trade in result.trades]
             wins = sum(pnl > 0 for pnl in pnls)
             win_rate = f"{wins / len(pnls) * 100:.2f}% ({wins}/{len(pnls)})" if pnls else "n/a (0 trades)"
-            average_pnl = f"${np.mean(pnls):+,.2f}" if pnls else "n/a"
+            average_pnl = f"${np.mean(pnls):+,.2f} (before commission)" if pnls else "n/a"
             each = f"${capitals[0]:,.2f}" if len(set(capitals)) == 1 else "capital"
             
             report = heading + f"""Backtests:            {len(results)} (each run on its own {each})
