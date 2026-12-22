@@ -28,6 +28,7 @@ class Panel:
     volume: np.ndarray
     quote_volume: np.ndarray
     member: np.ndarray      # bool: in the universe on that day
+    redenominations: tuple[tuple[str, pd.Timestamp, int], ...] = ()     # name, date, k
 
 
 def _segments(frame: pd.DataFrame) -> list[pd.DataFrame]:
@@ -37,6 +38,27 @@ def _segments(frame: pd.DataFrame) -> list[pd.DataFrame]:
     missing = (frame.index[1:] - frame.index[:-1]).days.to_numpy() - 1
     cuts = [0, *(np.flatnonzero(missing >= settings.SEGMENT_GAP_DAYS) + 1), len(frame)]
     return [frame.iloc[a:b] for a, b in zip(cuts[:-1], cuts[1:])]
+
+
+def _back_adjust(segment: pd.DataFrame) -> tuple[pd.DataFrame, list[tuple[pd.Timestamp, int]]]:
+    """Restate bars from before a redenomination in the later unit, like a stock split.
+
+    A redenomination is a gap followed by an open 10^k times the last close.
+    Returns the adjusted segment and the (date, k) of each event.
+    """
+    after_gap = np.flatnonzero((segment.index[1:] - segment.index[:-1]).days > 1) + 1
+    ratio = segment["open"].to_numpy()[after_gap] / segment["close"].to_numpy()[after_gap - 1]
+    power = np.rint(np.log10(ratio))
+    found = (power != 0) & (np.abs(ratio / 10.0 ** power - 1) <= settings.REDENOMINATION_TOLERANCE)
+    if not found.any():
+        return segment, []
+    segment, events = segment.copy(), []
+    for row, k in zip(after_gap[found], power[found].astype(int)):
+        earlier = segment.index[:row]
+        segment.loc[earlier, list(PRICE_FIELDS)] *= 10.0 ** k
+        segment.loc[earlier, "volume"] /= 10.0 ** k
+        events.append((segment.index[row], int(k)))
+    return segment, events
 
 
 def _carry(segment: pd.DataFrame) -> pd.DataFrame:
@@ -73,7 +95,7 @@ def _membership(dates: pd.DatetimeIndex, alive: np.ndarray, quote_volume: np.nda
 def build_panel(frames: dict[str, pd.DataFrame], start, end) -> Panel:
     """Align per-symbol daily bars on every calendar day from `start` to `end`."""
     dates = pd.date_range(start, end, freq="D", tz="UTC", name="date")
-    names, bars = [], []
+    names, bars, redenominations = [], [], []
     for symbol in sorted(frames):
         frame = frames[symbol]
         if frame.index.has_duplicates:
@@ -83,8 +105,11 @@ def build_panel(frames: dict[str, pd.DataFrame], start, end) -> Panel:
         frame = frame.sort_index()
         segments = _segments(frame[(frame.index >= dates[0]) & (frame.index <= dates[-1])])
         for number, segment in enumerate(segments, 1):
-            names.append(f"{symbol}#{number}" if len(segments) > 1 else symbol)
+            name = f"{symbol}#{number}" if len(segments) > 1 else symbol
+            segment, events = _back_adjust(segment)
+            names.append(name)
             bars.append(_carry(segment))
+            redenominations += [(name, date, k) for date, k in events]
 
     shape = (len(dates), len(names))
     arrays = {field: np.full(shape, np.nan) for field in PRICE_FIELDS + VOLUME_FIELDS}
@@ -96,7 +121,8 @@ def build_panel(frames: dict[str, pd.DataFrame], start, end) -> Panel:
         for field, array in arrays.items():
             array[rows, column] = segment[field].to_numpy()
     member = _membership(dates, alive, arrays["quote_volume"])
-    return Panel(dates=dates, names=names, member=member, **arrays)
+    return Panel(dates=dates, names=names, member=member,
+                 redenominations=tuple(redenominations), **arrays)
 
 
 def load_panel() -> Panel:
@@ -110,10 +136,11 @@ def load_panel() -> Panel:
 
 
 def qa_report(panel: Panel) -> pd.DataFrame:
-    """One row per split, carried bar, invalid bar and overnight move above 100%.
+    """One row per split, redenomination, carried bar, invalid bar and large overnight move.
 
-    `value` is the number of missing days for a split and the move for an
-    overnight move (previous close to open), otherwise 0. A source bar with no
+    An overnight move (previous close to open) is large when the price more than
+    doubles or halves. `value` is the number of missing days for a split, k for a
+    redenomination by 10^k, the move for an overnight move, otherwise 0. A source bar with no
     trades, flat at the previous close, cannot be told from a carried one.
     """
     alive = np.isfinite(panel.close)
@@ -133,6 +160,8 @@ def qa_report(panel: Panel) -> pd.DataFrame:
             last = np.flatnonzero(alive[:, column - 1])[-1]
             rows.append(("split", panel.names[column], panel.dates[first], float(first - last - 1)))
 
+    rows += [("redenomination", name, date, float(k)) for name, date, k in panel.redenominations]
+
     flat = (panel.volume == 0) & (panel.quote_volume == 0)
     for field in PRICE_FIELDS:
         flat &= getattr(panel, field) == previous_close
@@ -143,20 +172,20 @@ def qa_report(panel: Panel) -> pd.DataFrame:
     add("invalid_bar", alive & ~valid)
 
     move = panel.open / previous_close - 1
-    add("overnight_move", move > 1.0, move)
+    add("overnight_move", (move > 1.0) | (move < -0.5), move)
     return pd.DataFrame(rows, columns=["kind", "name", "date", "value"])
 
 
 def main() -> None:
     panel = load_panel()
     report = qa_report(panel)
-    arrays = [getattr(panel, f.name) for f in fields(panel) if f.name not in ("dates", "names")]
+    arrays = [getattr(panel, f.name) for f in fields(panel) if f.name not in ("dates", "names", "redenominations")]
     print(f"shape: {len(panel.dates)} dates x {len(panel.names)} columns, "
           f"{sum(a.nbytes for a in arrays) / 1e6:.0f} MB")
 
     by_kind = {kind: rows for kind, rows in report.groupby("kind")}
     empty = report.iloc[:0]
-    for kind in ("split", "carried", "invalid_bar", "overnight_move"):
+    for kind in ("split", "redenomination", "carried", "invalid_bar", "overnight_move"):
         rows = by_kind.get(kind, empty)
         print(f"\n{kind}: {len(rows)}")
         if kind == "carried":

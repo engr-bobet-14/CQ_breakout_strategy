@@ -119,6 +119,7 @@ def test_qa_report_lists_each_problem():
         ("carried", "A#1", day("2022-01-05"), 0),
         ("invalid_bar", "A#2", day("2022-02-03"), 0),
         ("overnight_move", "A#2", day("2022-02-05"), 1.5),
+        ("overnight_move", "A#2", day("2022-02-06"), pytest.approx(-0.6)),
     ]
 
 
@@ -137,3 +138,71 @@ def test_load_panel_reads_only_eligible_symbols(monkeypatch, tmp_path):
     assert p.names == ["BTCUSDT"]
     assert p.dates[0] == day(settings.DATA_START) and p.dates[-1] == day(settings.DATA_END)
     assert np.isfinite(p.close[:, 0]).sum() == 29
+
+
+def redenominated(ratios, gap=3, n=10):
+    """Flat blocks of `n` bars, `gap` days apart, each priced `ratio` times the one before."""
+    blocks, start, price = [], day("2022-01-01"), 1.0
+    for ratio in (1.0, *ratios):
+        price *= ratio
+        block = frame(start.tz_localize(None), n)
+        block[["open", "high", "low", "close"]] = price
+        blocks.append(block)
+        start = block.index[-1] + pd.Timedelta(days=gap + 1)
+    return pd.concat(blocks)
+
+
+def events(panel):
+    report = qa_report(panel)
+    rows = report[report.kind == "redenomination"]
+    return [(r.name, r.date, r.value) for r in rows.itertuples(index=False)]
+
+
+@pytest.mark.parametrize("ratio,k", [(100.0, 2), (0.001, -3)])
+def test_redenomination_back_adjusts_earlier_bars(ratio, k):
+    p = build_panel({"A": redenominated([ratio])}, "2022-01-01", "2022-01-23")
+    assert p.names == ["A"]
+    for field in (p.open, p.high, p.low, p.close):
+        np.testing.assert_allclose(field[:, 0], ratio)          # carried bars included
+    np.testing.assert_allclose(p.volume[:10, 0], 10.0 / ratio)
+    np.testing.assert_allclose(p.volume[13:, 0], 10.0)
+    assert not p.volume[10:13].any()
+    assert events(p) == [("A", day("2022-01-14"), k)]
+
+
+def test_two_redenominations_compound():
+    p = build_panel({"A": redenominated([100.0, 0.1])}, "2022-01-01", "2022-02-05")
+    np.testing.assert_allclose(p.close[:, 0], 10.0)
+    np.testing.assert_allclose(p.volume[[0, 13, 26], 0], [1.0, 100.0, 10.0])
+    assert events(p) == [("A", day("2022-01-14"), 2), ("A", day("2022-01-27"), -1)]
+
+
+@pytest.mark.parametrize("ratio,adjusted", [(10.09, True), (9.91, True), (10.2, False),
+                                            (9.8, False), (3.0, False), (0.3, False)])
+def test_only_near_powers_of_ten_are_adjusted(ratio, adjusted):
+    p = build_panel({"A": redenominated([ratio])}, "2022-01-01", "2022-01-23")
+    assert bool(events(p)) == adjusted
+    assert p.close[0, 0] == pytest.approx(10.0 if adjusted else 1.0)
+
+
+def test_tenfold_move_without_a_gap_is_left_alone():
+    p = build_panel({"A": redenominated([10.0], gap=0)}, "2022-01-01", "2022-01-20")
+    assert not events(p) and p.close[0, 0] == 1.0 and p.close[10, 0] == 10.0
+
+
+def test_adjustment_leaves_quote_volume_and_membership():
+    def build(ratio):
+        f = redenominated([ratio], n=150)
+        return build_panel({"A": f}, "2022-01-01", "2022-10-30")
+
+    adjusted, plain = build(100.0), build(1.0)
+    assert events(adjusted) and plain.member.any()
+    np.testing.assert_array_equal(adjusted.quote_volume, plain.quote_volume)
+    np.testing.assert_array_equal(adjusted.member, plain.member)
+
+
+@pytest.mark.parametrize("ratio,flagged", [(2.1, True), (1.9, False), (0.45, True), (0.55, False)])
+def test_overnight_moves_are_flagged_both_ways(ratio, flagged):
+    p = build_panel({"A": redenominated([ratio], gap=0)}, "2022-01-01", "2022-01-20")
+    report = qa_report(p)
+    assert list(report.kind) == ["overnight_move"] * flagged

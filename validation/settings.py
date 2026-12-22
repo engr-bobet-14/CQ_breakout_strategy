@@ -15,6 +15,7 @@ DATA_START = "2019-01-01"   # bars before EVAL_START are indicator warm-up
 EVAL_START = "2020-01-01"
 DATA_END = "2026-11-30"
 SEGMENT_GAP_DAYS = 7        # this many missing days starts a new coin
+REDENOMINATION_TOLERANCE = 0.01  # open after a shorter gap this close to 10^k x the last close
 
 # Universe, rebuilt on the first day of each month from earlier data only
 UNIVERSE_SIZE = 500
